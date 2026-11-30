@@ -203,7 +203,7 @@ function menuSheet(){
     <button data-go="admin">💬 <span>Admin bilan bog'lanish</span></button>
     <button data-go="info">ℹ️ <span>To'lov va yetkazish tartibi</span></button>
     <button data-go="channel">📢 <span>noutgo kanali</span></button>
-    <button data-go="call">📞 <span>${esc(S.me?.pickup?.phone||"+998 50 570 55 79")}</span></button>
+    <button data-go="call">📞 <span>${esc(S.me?.pickup?.phone||"+998 20 036 20 03")}</span></button>
     <button data-close>✕ <span>Yopish</span></button></div></div>`);
 }
 
@@ -280,7 +280,7 @@ function checkout(){
   return `<div class="sect"><h2>Buyurtma</h2><p style="margin:0;color:var(--muted)">${esc(p.model)} — ${priceOf(p)}$</p></div>
   <div class="sect"><h3>Qanday olasiz</h3><div class="seg"><button data-dl="pickup" class="${f.delivery==="pickup"?"on":""}">🏠 Olib ketish</button><button data-dl="bts" class="${f.delivery==="bts"?"on":""}">🚚 BTS</button></div>
   ${f.delivery==="pickup" ? `
-   <div class="msg" style="margin-top:0">📍 <b>${esc(pk.address||"Toshkent, Yunusobod 15-mavze, Mirzoobod ko'chasi, 13-uy")}</b><br>📞 ${esc(pk.phone||"+998 50 570 55 79")}<br>🕒 Har kuni, oldindan kelishilgan vaqtda — biz uydan ishlaymiz.<br>⚠️ Kelishdan oldin, albatta, qo'ng'iroq qiling.<br>🔍 Noutbukni joyida to'liq tekshirib olasiz.
+   <div class="msg" style="margin-top:0">📍 <b>${esc(pk.address||"Toshkent, Yunusobod 15-mavze, Mirzoobod ko'chasi, 13-uy")}</b><br>📞 ${esc(pk.phone||"+998 20 036 20 03")}<br>🕒 Har kuni, oldindan kelishilgan vaqtda — biz uydan ishlaymiz.<br>⚠️ Kelishdan oldin, albatta, qo'ng'iroq qiling.<br>🔍 Noutbukni joyida to'liq tekshirib olasiz.
     <div class="row2" style="margin-top:8px">${pk.lat?`<button class="ghost" data-map>🗺 Xaritada ochish</button>`:""}<button class="ghost" data-call>📞 Qo'ng'iroq</button></div></div>
    <h3 style="margin-top:12px">To'lov usuli</h3>
    <button class="opt ${f.pay==="full"?"on":""}" data-pay="full"><b>💳 Hozir to'liq to'lash</b><span>Noutbuk siz uchun band qilinadi va tayyorlab turiladi.</span></button>
@@ -328,7 +328,7 @@ function orders(){
      ${["await_pay","rejected"].includes(o.state)?`<button class="mainbtn" data-payorder="${o.id}" style="width:100%">💳 To'lov va chek</button>`:""}
      ${o.paid_uzs>0&&o.total_uzs-o.paid_uzs>0&&["paid","shipped","delivered"].includes(o.state)&&o.delivery==="bts"?`<div class="msg">💳 Qolgan to'lov: <b>${so(o.total_uzs-o.paid_uzs)} so'm</b>${o.state==="paid"?"<br><small>BTS cheki kelgach to'laysiz.</small>":""}</div>${o.state!=="paid"?`<button class="mainbtn" data-paybal="${o.id}" style="width:100%">💳 Qolgan to'lovni yuborish</button>`:""}`:""}
      ${["await_pay","rejected","reserved"].includes(o.state)&&!(o.state==="reserved"&&o.paid_uzs>0)?`<button class="ghost bad" data-cancel="${o.id}" style="width:100%;margin-top:8px">❌ Bekor qilish</button>`:""}
-     ${o.state==="reserved"&&o.delivery==="pickup"?`<p style="margin:8px 0 0;color:var(--muted);font-size:12.5px">Kelishdan oldin qo'ng'iroq qiling: ${esc(S.me?.pickup?.phone||"+998 50 570 55 79")}</p>`:""}
+     ${o.state==="reserved"&&o.delivery==="pickup"?`<p style="margin:8px 0 0;color:var(--muted);font-size:12.5px">Kelishdan oldin qo'ng'iroq qiling: ${esc(S.me?.pickup?.phone||"+998 20 036 20 03")}</p>`:""}
      ${["shipped","delivered","ready"].includes(o.state)?`<button class="mainbtn" data-received="${o.id}" style="width:100%;margin-top:8px">✅ Qabul qildim</button>`:""}
      ${o.state==="received"&&!o.rated?`<div class="msg"><b>noutgo'ni qanday baholaysiz?</b><div class="stars">${[1,2,3,4,5].map(n=>`<button class="${n<=fb.rating?"on":""}" data-star="${o.id}:${n}">⭐</button>`).join("")}</div><textarea id="fbt${o.id}" placeholder="Noutbuk, xizmat, yetkazish haqida fikringiz…">${esc(fb.text)}</textarea><button class="mainbtn" data-sendfb="${o.id}" style="width:100%;margin-top:8px">Fikr yuborish</button></div>`:""}
      ${o.state==="received"&&o.rated?`<p style="margin:8px 0 0;color:var(--ok)">✅ Fikringiz uchun rahmat!</p>`:""}</div>`;
@@ -492,13 +492,13 @@ document.addEventListener("click", async e=>{
   if(d.accept){ await api("accept",{sku:S.pid, price:Number(d.accept)}); S.deals[S.pid]=Number(d.accept); S.offerMsg[S.pid]=`🤝 Kelishdik: <b>${d.accept}$</b>.`; return render(); }
   if("share" in d) return share("product", S.pid);
   if("story" in d){ const p=S.items.find(x=>x.sku===S.pid); if(!p) return; haptic(); tg.shareToStory(p.photos[0], { text: `${short(p.model)} — ${priceOf(p)}$ · noutgo`, widget_link: { url: `https://t.me/noutgo_robot?startapp=${p.sku}`, name: "noutgo'da ko'rish" } }); return; }
-  if(d.go){ $("sb")?.remove(); const g=d.go; if(g==="admin") return tg?.openTelegramLink?.("https://t.me/noutgo"); if(g==="info") return tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); if(g==="channel") return tg?.openTelegramLink?.("https://t.me/noutgo_uz"); if(g==="call"){ try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"+998505705579").replace(/\s/g,"")); }catch(x){} return toast("📞 Raqam nusxalandi"); } }
+  if(d.go){ $("sb")?.remove(); const g=d.go; if(g==="admin") return tg?.openTelegramLink?.("https://t.me/noutgo"); if(g==="info") return tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); if(g==="channel") return tg?.openTelegramLink?.("https://t.me/noutgo_uz"); if(g==="call"){ try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"+998200362003").replace(/\s/g,"")); }catch(x){} return toast("📞 Raqam nusxalandi"); } }
   if("sharelink" in d){ if(tg?.shareMessage && tg.isVersionAtLeast?.("8.0")) return share("ref"); if(tg?.switchInlineQuery && tg.isVersionAtLeast?.("6.7")) return tg.switchInlineQuery("ref",["users","groups"]); tg?.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent(S.ref?.link||"")}&text=${encodeURIComponent(`noutgo'dan noutbuk oling — ${so(S.ref?.bonus||100000)} so'm chegirma bilan`)}`); return; }
   if(d.copy){ try{ await navigator.clipboard.writeText(d.copy); toast("Nusxalandi"); }catch(x){ toast(d.copy); } return; }
   if(d.dl){ S.form.delivery=d.dl; if(d.dl==="bts"){ loadOffices(); S.form.pay="deposit"; } else if(S.form.pay==="deposit") S.form.pay="full"; return render(); }
   if(d.pay){ S.form.pay=d.pay; haptic(); return render(); }
   if("map" in d){ const p=S.me.pickup; tg?.openLink?.(`https://maps.google.com/?q=${p.lat},${p.lng}`); return; }
-  if("call" in d){ toast(S.me?.pickup?.phone||"+998 50 570 55 79"); try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"").replace(/\s/g,"")); }catch(x){} return; }
+  if("call" in d){ toast(S.me?.pickup?.phone||"+998 20 036 20 03"); try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"").replace(/\s/g,"")); }catch(x){} return; }
   if(d.payorder){ const o=S.orders.find(x=>String(x.id)===d.payorder); const now=o.pay_mode==="deposit"?o.deposit_uzs:o.total_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:o.pay_mode, paid0:o.paid_uzs||0, uniq:now%100, card:S.card, holder:S.holder, reserved_until:new Date(o.reserved_until).getTime()}; S.receipt=null; return go("pay"); }
   if(d.paybal){ const o=S.orders.find(x=>String(x.id)===d.paybal); const now=o.total_uzs-o.paid_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:"balance", paid0:o.paid_uzs||0, delivery:o.delivery, uniq:now%100, card:S.card, holder:S.holder}; S.receipt=null; return go("pay"); }
   if("info" in d){ tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); return; }

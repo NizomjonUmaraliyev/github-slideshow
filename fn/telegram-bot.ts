@@ -437,7 +437,7 @@ async function sendLocationDm(userId: number): Promise<boolean> {
   if (!r.ok) return false;
   await tg("sendMessage", {
     chat_id: userId,
-    text: `📍 noutgo manzili${address ? `: ${address}` : ""}\nKelishdan oldin qo'ng'iroq qilib qo'ying: +998 50 570 55 79\nSavollar bo'lsa shu yerga yoki @noutgo ga yozing 😊`,
+    text: `📍 noutgo manzili${address ? `: ${address}` : ""}\nKelishdan oldin qo'ng'iroq qilib qo'ying: +998 20 036 20 03\nSavollar bo'lsa shu yerga yoki @noutgo ga yozing 😊`,
   });
   return true;
 }

@@ -8,7 +8,7 @@ const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
 const SUPA = Deno.env.get("SUPABASE_URL")!;
 const db = createClient(SUPA, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 const ADMIN = 7420108945, CHANNEL = -1002274386795;
-const PHONE = "+998 50 570 55 79";
+const PHONE = "+998 20 036 20 03";
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type,x-init-data", "access-control-allow-methods": "GET,POST,OPTIONS" };
 const json = (x: unknown, s = 200) => new Response(JSON.stringify(x), { status: s, headers: { "content-type": "application/json", ...CORS } });
 const enc = new TextEncoder();

@@ -16,7 +16,7 @@ const HUB_URL = `${SUPA}/functions/v1/noutgo-hub`;
 const ADMIN = 7420108945;
 const CHANNEL = -1002274386795;
 const GROUP = -1004390038893;
-const PHONE = "+998 50 570 55 79";
+const PHONE = "+998 20 036 20 03";
 const REGIONS = ["Toshkent sh.", "Toshkent vil.", "Samarqand", "Buxoro", "Farg'ona", "Andijon", "Namangan", "Qashqadaryo", "Surxondaryo", "Xorazm", "Navoiy", "Jizzax", "Sirdaryo", "Qoraqalpog'iston"];
 const MENU = ["💻 Katalog", "🔎 Byudjet bo'yicha", "📦 Buyurtmalarim", "🎁 Do'stni taklif qilish", "💬 Admin bilan bog'lanish", "🛠 Admin panel"];
 const LEGACY = ["/on", "/off", "/status", "/info", "/address", "/emergency", "/location", "/help"];
@@ -898,7 +898,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.get("profile")) {
       const r = [
         await tg("setMyShortDescription", { short_description: "Noutbuk tanlang, solishtiring, narx taklif qiling va buyurtma bering — BTS orqali yoki Toshkentda olib ketish." }),
-        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n💬 narx taklif qilasiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n📞 +998 50 570 55 79" }),
+        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n💬 narx taklif qilasiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n📞 +998 20 036 20 03" }),
         await tg("setMySettings", { supports_inline_queries: true, inline_query_placeholder: "do'stga taklifnoma" }),
       ];
       return Response.json(r);
