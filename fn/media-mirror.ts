@@ -53,8 +53,9 @@ Deno.serve(async (req) => {
       changed = true;
       out.push({ sku: p.sku, i, thumb: thumbs[i]!.endsWith("-480.jpg") });
     }
-    // Save progress every run; a slot without a small thumbnail yet uses the full photo (next run upgrades it).
-    if (changed && urls.every(Boolean)) await db.from("products").update({ photo_urls: urls, photo_thumbs: thumbs.map((t, i) => t ?? urls[i]) }).eq("id", p.id);
+    // Save progress every run, even part-way through a product ("" marks a photo not copied yet). Saving only
+    // complete products made any product with more than MAX photos restart from photo 0 forever.
+    if (changed) await db.from("products").update({ photo_urls: urls.map((x) => x ?? ""), photo_thumbs: thumbs.map((t, i) => t ?? urls[i] ?? "") }).eq("id", p.id);
     if (budget <= 0) break;
   }
   const left = (ps ?? []).reduce((n, p) => n + (p.photo_ids ?? []).filter((_: string, i: number) => !((p.photo_thumbs ?? [])[i] ?? "").endsWith("-480.jpg")).length, 0);
