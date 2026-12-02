@@ -102,7 +102,7 @@ const due = (o: any) => Math.max(0, Number(o.total_uzs) - Number(o.paid_uzs ?? 0
 const who = (c: any) => `${esc(c?.first_name ?? c?.name ?? "")}${c?.username ? " @" + esc(c.username) : ""}`;
 
 // ------------------------------------------------------------------ testers & customers
-type Tester = { user_id: number; role: "admin" | "tester" };
+type Tester = { user_id: number; role: "admin" | "tester" | "customer" };
 async function tester(from: any): Promise<Tester | null> {
   if (!from) return null;
   let { data } = await db.from("bot_testers").select("user_id,username,role").eq("user_id", from.id).maybeSingle();
@@ -111,7 +111,8 @@ async function tester(from: any): Promise<Tester | null> {
     const r = await db.from("bot_testers").select("id,user_id,username,role").ilike("username", from.username).is("user_id", null).maybeSingle();
     if (r.data) { await db.from("bot_testers").update({ user_id: from.id }).eq("id", (r.data as any).id).is("user_id", null); data = { ...r.data, user_id: from.id } as any; }
   }
-  if (!data) return null;
+  // Once the shop is live (shop_live = 1) everyone is a customer; before that only listed testers get the shop.
+  if (!data) return (await live()) ? { user_id: from.id, role: "customer" } : null;
   // Admin rights are bound to the owner's fixed Telegram ID, never to a table row alone.
   const role = (data as any).role === "admin" && from.id !== ADMIN ? "tester" : (data as any).role;
   return { user_id: from.id, role };
@@ -163,7 +164,8 @@ async function products(category?: string): Promise<P[]> {
   return (await q).data ?? [];
 }
 async function bySku(sku: string): Promise<P | null> { return (await db.from("products").select("*").eq("sku", sku).maybeSingle()).data; }
-const dot = (p: P) => (p.color === "Silver" ? "⚪" : p.color ? "⚫" : "");
+// Colour mark from the free-text colour field: silver/platinum ⚪, space gray 🔘, black ⚫.
+const dot = (p: P) => { const c = String(p.color ?? ""); return /silver|platinum|kumush/i.test(c) ? "⚪" : /gr[ae]y|kulrang/i.test(c) ? "🔘" : /black|qora/i.test(c) ? "⚫" : ""; };
 const short = (p: P) => String(p.model).replace("Microsoft ", "").replace("Surface ", "").replace(/\s*\(.*?\)/g, "").replace(/ \d+GB\/\d+\w+/, "");
 const priceTxt = (p: P) => (p.price_usd ? `${p.price_usd}$` : esc(p.price));
 async function activeOrder(productId: number) {
@@ -644,8 +646,9 @@ async function onTesterMessage(m: any, t: Tester) {
     syncCommands(chat, t.role).catch(() => {});
     if (arg.startsWith("ref_")) await applyReferral(from, arg.slice(4), isNew);
     await sticker(chat, "👋");
-    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\n\n<b>noutgo</b> — tekshirilgan premium b/u noutbuklar.\n✅ Original zaryadka  ·  🛡 2 hafta kafolat\n🚚 BTS — butun O'zbekiston  ·  🏠 Toshkentda olib ketish\n\n<i>🧪 Test rejimi — faqat testerlar ko'radi.</i>`, { reply_markup: mainKb(t.role === "admin") });
+    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\n\n<b>noutgo</b> — tekshirilgan premium b/u noutbuklar.\n✅ Original zaryadka  ·  🛡 2 hafta kafolat\n🚚 BTS — butun O'zbekiston  ·  🏠 Toshkentda olib ketish${(await live()) ? "" : "\n\n<i>🧪 Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
     const sku = arg.split("_")[0].toUpperCase();
+    if (arg === "catalog") return showCatalog(chat);
     if (sku && !arg.startsWith("ref_") && (await bySku(sku))) return showCard(chat, from.id, sku);
     return send(chat, "Nimadan boshlaymiz?", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalogni ochish", callback_data: "cat", style: "success" }], ...(await appRow()), [{ text: "🔎 Byudjet bo'yicha", callback_data: "budget" }, { text: "🎁 Taklif dasturi", callback_data: "ref" }]] } });
   }
@@ -889,7 +892,10 @@ Deno.serve(async (req) => {
       await tg("setMyCommands", { commands: (await live()) ? CUSTOMER_CMDS : [{ command: "start", description: "Boshlash" }] });
       const { data: ts } = await db.from("bot_testers").select("user_id,role").not("user_id", "is", null);
       const cmds = await Promise.all((ts ?? []).map((x: any) => syncCommands(x.user_id, x.role)));
-      return Response.json({ webhook: r, commands: cmds.map((c: any) => c.ok) });
+      // Live shop: every user gets the Mini App as the chat menu button.
+      const app = await appUrl();
+      const menu = (await live()) && app ? await tg("setChatMenuButton", { menu_button: { type: "web_app", text: "Do'kon", web_app: { url: app } } }) : null;
+      return Response.json({ webhook: r, commands: cmds.map((c: any) => c.ok), menu });
     }
     if (url.searchParams.get("rollback")) return Response.json(await tg("setWebhook", { url: OLD_URL, secret_token: await sha("noutgo:" + BOT), allowed_updates: ["message", "business_message", "business_connection"] }));
     if (url.searchParams.get("cron") === "report") { await dailyReport(); return new Response("sent"); }

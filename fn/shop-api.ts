@@ -42,7 +42,7 @@ async function verify(initData: string) {
 async function role(user: any) {
   let { data } = await db.from("bot_testers").select("id,role,user_id").eq("user_id", user.id).maybeSingle();
   if (!data && user.username) { const r = await db.from("bot_testers").select("id,role,user_id").ilike("username", user.username).is("user_id", null).maybeSingle(); if (r.data) { await db.from("bot_testers").update({ user_id: user.id }).eq("id", r.data.id).is("user_id", null); data = r.data; } }
-  if (!data) return null;
+  if (!data) return (await setting("shop_live", "0")) === "1" ? "customer" : null; // live shop: everyone is a customer
   return data.role === "admin" && user.id !== ADMIN ? "tester" : data.role;
 }
 async function touch(u: any) {
