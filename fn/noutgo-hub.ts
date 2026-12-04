@@ -84,7 +84,7 @@ const CUSTOMER_CMDS = [
   { command: "katalog", description: "Sotuvdagi noutbuklar" },
   { command: "byudjet", description: "Narx oralig'i bo'yicha tanlash" },
   { command: "solishtirish", description: "Ikki noutbukni solishtirish" },
-  { command: "dokon", description: "Do'kon ilovasini ochish" },
+  { command: "dokon", description: "Katalog ilovasini ochish" },
   { command: "buyurtmalar", description: "Buyurtmalarim va holati" },
   { command: "taklif", description: "Do'stni taklif qilish — pul mukofoti" },
   { command: "savol", description: "Asosiy adminga savol yuborish" },
@@ -177,7 +177,7 @@ function mainKb(isAdmin: boolean) {
   return { keyboard: rows, resize_keyboard: true, is_persistent: true };
 }
 // Mini App buttons must be inline (keyboard-button launches get no login data).
-async function appRow(label = "🛍 Do'konni ochish (ilova)", hash = "") { const app = await appUrl(); return app ? [[{ text: label, web_app: { url: app + hash }, style: "primary" }]] : []; }
+async function appRow(label = "💻 Katalogni ochish (ilova)", hash = "") { const app = await appUrl(); return app ? [[{ text: label, web_app: { url: app + hash }, style: "primary" }]] : []; }
 
 async function showCatalog(chat: number, list?: P[], title = "💻 Hozir sotuvda") {
   const items = list ?? await products();
@@ -658,9 +658,9 @@ async function onTesterMessage(m: any, t: Tester) {
   if (cmd === "/solishtirish") return compareMenu(chat, "");
   if (cmd === "/buyurtmalar") return myOrders(chat, from.id);
   if (cmd === "/taklif") return referral(chat, from);
-  if (cmd === "/dokon") { const row = await appRow("🛍 Do'konni ochish"); return send(chat, row.length ? "🛍 Do'kon ilovasi — barcha noutbuklar, solishtirish va buyurtma:" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
+  if (cmd === "/dokon") { const row = await appRow("💻 Katalogni ochish"); return send(chat, row.length ? "💻 noutgo ilovasi — barcha noutbuklar, solishtirish va buyurtma.\n🌐 Sayt: noutgo.uz" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
   if (cmd === "/savol") { s.step = { t: "ask" }; await setSession(from.id, s); return send(chat, `✍️ <b>Savolingizni yozing</b> — matn, rasm yoki ovozli xabar.\nUni asosiy adminga yetkazaman.\n\n📞 Shoshilinch bo'lsa: ${PHONE}`, { reply_markup: { keyboard: [[{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } }); }
-  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/byudjet — narx bo'yicha tanlash\n/solishtirish — ikki modelni solishtirish\n/dokon — do'kon ilovasi\n/buyurtmalar — buyurtmalarim va holati\n/taklif — do'stni taklif qilish, pul mukofoti\n/savol — asosiy adminga savol\n\n📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
+  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/byudjet — narx bo'yicha tanlash\n/solishtirish — ikki modelni solishtirish\n/dokon — katalog ilovasi\n/buyurtmalar — buyurtmalarim va holati\n/taklif — do'stni taklif qilish, pul mukofoti\n/savol — asosiy adminga savol\n\n📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
   if (text === "💻 Katalog") return showCatalog(chat);
   if (text === "🔎 Byudjet bo'yicha") return budget(chat);
   if (text === "📦 Buyurtmalarim") return myOrders(chat, from.id);
@@ -894,7 +894,7 @@ Deno.serve(async (req) => {
       const cmds = await Promise.all((ts ?? []).map((x: any) => syncCommands(x.user_id, x.role)));
       // Live shop: every user gets the Mini App as the chat menu button.
       const app = await appUrl();
-      const menu = (await live()) && app ? await tg("setChatMenuButton", { menu_button: { type: "web_app", text: "Do'kon", web_app: { url: app } } }) : null;
+      const menu = (await live()) && app ? await tg("setChatMenuButton", { menu_button: { type: "web_app", text: "Katalog", web_app: { url: app } } }) : null;
       return Response.json({ webhook: r, commands: cmds.map((c: any) => c.ok), menu });
     }
     if (url.searchParams.get("rollback")) return Response.json(await tg("setWebhook", { url: OLD_URL, secret_token: await sha("noutgo:" + BOT), allowed_updates: ["message", "business_message", "business_connection"] }));
@@ -903,8 +903,8 @@ Deno.serve(async (req) => {
     if (url.searchParams.get("cron") === "warranty") { await warrantyJob(); return new Response("ok"); }
     if (url.searchParams.get("profile")) {
       const r = [
-        await tg("setMyShortDescription", { short_description: "Noutbuk tanlang, solishtiring, narx taklif qiling va buyurtma bering — BTS orqali yoki Toshkentda olib ketish." }),
-        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n💬 narx taklif qilasiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n📞 +998 20 036 20 03" }),
+        await tg("setMyShortDescription", { short_description: "Noutbuk tanlang, solishtiring va buyurtma bering — BTS yoki Toshkentda olib ketish. noutgo.uz" }),
+        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n🌐 noutgo.uz\n📞 +998 20 036 20 03" }),
         await tg("setMySettings", { supports_inline_queries: true, inline_query_placeholder: "do'stga taklifnoma" }),
       ];
       return Response.json(r);

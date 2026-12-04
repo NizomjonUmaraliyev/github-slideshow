@@ -523,7 +523,7 @@ async function onPrivateMessage(m: any) {
       return reply(`⚠️ Bu buyruqlar faqat admin uchun. (Your ID ${m.from.id} is not the connected business account.)`);
     }
     if (cmd === "/start") {
-      return reply("Assalomu alaykum! Men noutgo yordamchisiman 😊\nNoutbuklar, narxlar, batareya, dostavka — xohlagan savolingizni yozing.\nKanal: @noutgo_uz · Admin: @noutgo");
+      return reply("Assalomu alaykum! Men noutgo yordamchisiman 😊\nNoutbuklar, narxlar, batareya, dostavka — xohlagan savolingizni yozing.\nKanal: @noutgo_uz · Sayt: noutgo.uz · Admin: @noutgo");
     }
     const o = await anyOwner();
     return handleCustomer(m, null, o?.owner_chat ?? null);
