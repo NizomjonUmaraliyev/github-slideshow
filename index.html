@@ -41,6 +41,9 @@ button{font:inherit;color:inherit;cursor:pointer}button:active{transform:scale(.
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:10px 16px 4px}
 .card{position:relative;aspect-ratio:1/1;background:var(--panel);border:0;border-radius:var(--r);overflow:hidden;text-align:left;padding:0;display:block;color:var(--fg)}
 .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:color-mix(in srgb,var(--panel) 70%,var(--fg) 6%);display:block}
+.tags{position:absolute;z-index:1;top:8px;left:8px;display:flex;flex-direction:column;align-items:flex-start;gap:5px}.tags .tag{position:static}
+.sale{display:inline-block;background:#E5484D;color:#fff;font-weight:800;font-size:11.5px;padding:3px 8px;border-radius:8px;transform:rotate(-4deg);box-shadow:0 3px 10px rgba(229,72,77,.35);letter-spacing:-.01em}
+.pr s,.price s{color:var(--muted);font-weight:600;font-size:.68em;margin-left:5px;text-decoration-color:#E5484D;text-decoration-thickness:2px}
 .tag{position:absolute;z-index:1;top:8px;left:8px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.92);color:#0B0F3D;backdrop-filter:blur(6px)}.tag.w{color:var(--warn)}.tag.r{left:auto;right:8px}
 .cb{position:absolute;left:6px;right:6px;bottom:6px;background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-radius:15px;padding:7px 8px 7px 10px;display:flex;flex-direction:column;gap:0;box-shadow:0 4px 14px rgba(11,15,61,.10)}
 .nm{font-weight:700;font-size:13px;line-height:1.25;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sp{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -186,6 +189,8 @@ const sub = p => { const rest=(parts(p)[1]||"").split("|")[0].trim();
 const ramssd = p => { const d=String(p.ssd||"").match(/\d+\s*(TB|GB)/i)?.[0].replace(/\s/,""); return p.ram&&d ? `${p.ram}/${d}` : ""; };
 const msgId = p => Number(String(p.sku).replace(/\D/g,""))||0;
 const priceOf = p => S.deals[p.sku] || p.price;
+// Old price for the red "reduced" sticker: only when it is really above what the customer pays now.
+const cut = p => (p.old && p.price && p.old > priceOf(p)) ? p.old - priceOf(p) : 0;
 const laptops = () => S.items.filter(p=>p.category==="laptop");
 const uniq = a => [...new Set(a)];
 function toast(t){ const e=$("toast"); e.textContent=t; e.classList.add("show"); clearTimeout(toast.t); toast.t=setTimeout(()=>e.classList.remove("show"),2200); }
@@ -261,18 +266,18 @@ function home(){
   const f=S.filter, q=S.q.toLowerCase().trim();
   const budget = {lt250:[0,250], "250350":[250,350], gt350:[350,1e9]}[f];
   const isL = p => p.category==="laptop";
-  const match = p => f==="all" || (f==="laptop"&&isL(p)) || (f==="acc"&&!isL(p)) || (f==="ram16"&&isL(p)&&p.ram>=16) || (budget&&isL(p)&&p.price>=budget[0]&&p.price<budget[1]);
+  const match = p => f==="all" || (f==="laptop"&&isL(p)) || (f==="acc"&&!isL(p)) || (f==="ram16"&&isL(p)&&p.ram>=16) || (f==="sale"&&cut(p)>0) || (budget&&isL(p)&&p.price>=budget[0]&&p.price<budget[1]);
   const found = p => !q || (p.model+" "+(p.cpu||"")+" "+(p.ram||"")+"gb "+(p.ssd||"")+" "+(p.color||"")).toLowerCase().includes(q);
   const cmp = {price:(x,y)=>(x.price??9e9)-(y.price??9e9), price_d:(x,y)=>(y.price??-1)-(x.price??-1), new:(x,y)=>msgId(y)-msgId(x)}[S.sort];
   const list = S.items.filter(match).filter(found).sort(cmp);
   const L = list.filter(isL), A = list.filter(p=>!isL(p));
   const nL = S.items.filter(isL).length, nA = S.items.length-nL;
-  const F=[["all","Hammasi",S.items.length],["laptop","Noutbuklar",nL],["acc","Aksessuarlar",nA],["lt250","250$ gacha"],["250350","250–350$"],["gt350","350$+"],["ram16","16GB+ RAM"]];
+  const F=[["all","Hammasi",S.items.length],["laptop","Noutbuklar",nL],["acc","Aksessuarlar",nA],["sale","🔻 Arzonlashgan",S.items.filter(cut).length],["lt250","250$ gacha"],["250350","250–350$"],["gt350","350$+"],["ram16","16GB+ RAM"]];
   const name = esc(tg?.initDataUnsafe?.user?.first_name || "");
   const card = (p,i) => `<button class="card" data-open="${p.sku}">${p.photos[0]?`<img class="ph" ${i<2?'fetchpriority="high"':'loading="lazy"'} decoding="async" width="400" height="400" src="${(p.thumbs||p.photos)[0]}" alt="">`:`<div class="ph ph0">${isL(p)?IC.laptop:IC.plug}</div>`}
-    ${p.defects?`<span class="tag w">⚠️ kamchilik</span>`:p.battery?`<span class="tag">🔋 ${p.battery}%</span>`:""}
+    <span class="tags">${cut(p)?`<span class="sale">−${cut(p)}$</span>`:""}${p.defects?`<span class="tag w">⚠️ kamchilik</span>`:p.battery?`<span class="tag">🔋 ${p.battery}%</span>`:""}</span>
     ${isL(p)&&ramssd(p)?`<span class="tag r">${ramssd(p)}</span>`:""}<div class="cb"><span class="nm">${esc(title(p))}</span>
-    <div class="prow"><span class="pr ${p.price?"":"t"}">${p.price?priceOf(p)+"$":esc(p.price_text)}</span>${cname(p)?`<span class="clr" title="${esc(cname(p))}">${dot(p)}</span>`:""}<span class="go">${IC.arrow}</span></div></div></button>`;
+    <div class="prow"><span class="pr ${p.price?"":"t"}">${p.price?priceOf(p)+"$":esc(p.price_text)}${cut(p)?`<s>${p.old}$</s>`:""}</span>${cname(p)?`<span class="clr" title="${esc(cname(p))}">${dot(p)}</span>`:""}<span class="go">${IC.arrow}</span></div></div></button>`;
   const sec = (title, arr, off=0) => arr.length ? `<div class="sh"><h2>${title}</h2><span>${arr.length} ta</span></div><div class="grid">${arr.map((p,i)=>card(p,i+off)).join("")}</div>` : "";
   return `<div class="top"><div class="brand"><img src="${API}?a=logo" alt="" onerror="this.style.visibility='hidden'"><div><small>${name?`Assalomu alaykum, ${name}`:"Assalomu alaykum"}</small><b>noutgo</b></div><span class="sp"></span>${S.home==="missed"?`<button class="icb" data-homescreen aria-label="Bosh ekranga qo'shish">${IC.pin}</button>`:""}<button class="icb" data-menu aria-label="Menyu">${IC.menu}</button></div>
   <div class="srow"><label class="search">${IC.search}<input id="q" type="search" placeholder="Model, protsessor, RAM…" value="${esc(S.q)}"></label><button class="sortb" data-sortsheet aria-label="Saralash">${IC.sort}</button></div></div>
@@ -293,7 +298,7 @@ function product(){
   if (!p.photos.length) return `<div class="gal"><div class="ph ph0" style="border-radius:0">${p.category==="laptop"?IC.laptop:IC.plug}</div></div>` + product.body(p, deal, m);
   return `<div class="gal"><div class="strip" id="strip">${p.photos.map((u,i)=>`<img ${i?'loading="lazy"':'fetchpriority="high"'} decoding="async" src="${u}" style="background:#111 url(${(p.thumbs||[])[i]||""}) center/cover" alt="">`).join("")}</div>${p.photos.length>1?`<span class="n" id="gn">1/${p.photos.length}</span>`:""}</div>` + product.body(p, deal, m);
 }
-product.body = (p, deal, m) => `  <div class="sect"><h2>${esc(title(p))}</h2><p style="margin:0 0 6px;color:var(--muted);font-size:13.5px">${esc(sub(p))}${cname(p)?" · "+dot(p)+" "+esc(cname(p)):""}</p>${p.price?`<div class="price">${priceOf(p)}$ <small>≈ ${so(priceOf(p)*(S.me?.rate||12000))} so'm</small></div>`:`<div class="price">${esc(p.price_text)}</div>`}
+product.body = (p, deal, m) => `  <div class="sect"><h2>${esc(title(p))}</h2><p style="margin:0 0 6px;color:var(--muted);font-size:13.5px">${esc(sub(p))}${cname(p)?" · "+dot(p)+" "+esc(cname(p)):""}</p>${cut(p)?`<span class="sale" style="margin:4px 0 6px">${cut(p)}$ arzonladi · avval ${p.old}$ edi</span>`:""}${p.price?`<div class="price">${priceOf(p)}$${cut(p)?`<s>${p.old}$</s>`:""} <small>≈ ${so(priceOf(p)*(S.me?.rate||12000))} so'm</small></div>`:`<div class="price">${esc(p.price_text)}</div>`}
    ${deal?`<div class="pill" style="margin-top:6px">🤝 Siz uchun kelishilgan narx (ro'yxatda ${p.price}$)</div>`:""}
    ${p.price?`<div class="row2" style="margin-top:10px">${p.category==="laptop"?`<button class="ghost" data-cmpwith="${p.sku}">⚖️ Solishtirish</button>`:""}<button class="ghost" data-share title="Ulashish">📤</button>${tg?.shareToStory&&tg.isVersionAtLeast?.("7.8")&&p.photos?.[0]?`<button class="ghost" data-story title="Storiga">📲</button>`:""}</div>`:""}${m?`<div class="msg">${m}</div>`:""}</div>
   ${p.category==="laptop"?`<div class="sect"><div class="tiles">${[["Protsessor",p.cpu],["RAM",p.ram?p.ram+" GB":null],["SSD",p.ssd],["Ekran",p.screen]].filter(x=>x[1]).map(([k,v])=>`<div class="tile"><span>${k}</span><b>${esc(String(v).replace(/\s*\(.*?\)/,""))}</b></div>`).join("")}</div></div>`:""}

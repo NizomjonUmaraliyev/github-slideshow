@@ -63,7 +63,7 @@ async function view(p: any) {
   const ids: string[] = p.photo_ids ?? [], urls: string[] = p.photo_urls ?? [], th: string[] = p.photo_thumbs ?? [];
   const mirrored = urls.length > 0 && urls.every(Boolean) && (!ids.length || urls.length === ids.length);
   const photos = mirrored ? urls : await Promise.all(ids.map(imgUrl));
-  return { thumbs: mirrored && th.length === urls.length && th.every(Boolean) ? th : photos, sku: p.sku, model: p.model, category: p.category, price: p.price_usd, price_text: p.price, cpu: p.cpu, ram: p.ram_gb, ssd: p.ssd, screen: p.screen, gpu: p.gpu, color: p.color, battery: p.battery_pct, battery_hours: p.battery_hours, cond: p.cond_score, defects: p.defects, description: p.description, photos, has_video: !!p.video_id };
+  return { thumbs: mirrored && th.length === urls.length && th.every(Boolean) ? th : photos, sku: p.sku, model: p.model, category: p.category, price: p.price_usd, price_text: p.price, old: p.price_old_usd ?? null, cpu: p.cpu, ram: p.ram_gb, ssd: p.ssd, screen: p.screen, gpu: p.gpu, color: p.color, battery: p.battery_pct, battery_hours: p.battery_hours, cond: p.cond_score, defects: p.defects, description: p.description, photos, has_video: !!p.video_id };
 }
 async function friendDiscount(uid: number) {
   const { data: r } = await db.from("referrals").select("id").eq("friend_id", uid).eq("state", "joined").maybeSingle();
