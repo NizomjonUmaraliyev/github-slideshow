@@ -15,6 +15,8 @@
 body{background:var(--page);color:var(--fg);font:15px/1.45 "Inter",-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
 button{font:inherit;color:inherit;cursor:pointer}button:active{transform:scale(.98)}
 #app{min-height:100vh;padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))}
+/* full screen: keep content below the status bar and Telegram's Close / ⋮ buttons */
+.fs #app>:first-child:not(.top):not(.gal){margin-top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
 /* header */
 .top{position:sticky;top:0;z-index:4;padding:10px 16px 10px;padding-top:calc(10px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))!important;background:color-mix(in srgb,var(--page) 86%,transparent);backdrop-filter:saturate(1.6) blur(16px);-webkit-backdrop-filter:saturate(1.6) blur(16px)}
 .brand{display:flex;align-items:center;gap:11px}.brand img{width:40px;height:40px;border-radius:13px;background:#0B0F3D;object-fit:cover;box-shadow:var(--shadow)}
@@ -618,9 +620,13 @@ try{ tg?.onEvent?.("activated", refresh); }catch(x){}
   tg.expand(); setTimeout(()=>{ try{ tg.ready(); }catch(x){} }, 1500); // safety net; normally called after first paint
   theme();
   try{ if(tg.isVersionAtLeast("7.7")) tg.enableVerticalSwipes(); }catch(e){} // swipe down to close stays on
-  // Normal (non-fullscreen) launch on every device; rotation follows the phone.
-  try{ if(tg.isVersionAtLeast("8.0")){ if(tg.isFullscreen) tg.exitFullscreen(); tg.unlockOrientation(); } }catch(e){}
-  try{ tg.onEvent("themeChanged", ()=>{ theme(); render(); }); tg.onEvent("fullscreenChanged", render); tg.onEvent("safeAreaChanged", render); tg.onEvent("contentSafeAreaChanged", render); }catch(e){}
+  // Phones open full screen like @BotFather's app: no title bar, Telegram's floating "Close" and "⋮" over our page.
+  // Desktop and web keep the normal window. Rotation follows the phone.
+  const mobile = ["ios","android"].includes(tg.platform);
+  const fsMark = ()=> document.documentElement.classList.toggle("fs", !!tg.isFullscreen);
+  try{ if(tg.isVersionAtLeast("8.0")){ if(mobile && !tg.isFullscreen) tg.requestFullscreen(); if(!mobile && tg.isFullscreen) tg.exitFullscreen(); tg.unlockOrientation(); } }catch(e){}
+  fsMark();
+  try{ tg.onEvent("themeChanged", ()=>{ theme(); render(); }); tg.onEvent("fullscreenChanged", ()=>{ fsMark(); theme(); render(); }); tg.onEvent("safeAreaChanged", render); tg.onEvent("contentSafeAreaChanged", render); }catch(e){}
   try{ if(tg.isVersionAtLeast("7.0")){ tg.SettingsButton.onClick(menuSheet); tg.SettingsButton.show(); } }catch(e){}
   try{
     const sp = tg.initDataUnsafe?.start_param || (location.hash.match(/p=([\w-]+)/)||[])[1] || "";
