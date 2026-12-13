@@ -302,7 +302,7 @@ function product(){
 }
 product.body = (p, deal, m) => `  <div class="sect"><h2>${esc(title(p))}</h2><p style="margin:0 0 6px;color:var(--muted);font-size:13.5px">${esc(sub(p))}${cname(p)?" · "+dot(p)+" "+esc(cname(p)):""}</p>${p.price?`<div class="price">${priceOf(p)}$ <small>≈ ${so(priceOf(p)*(S.me?.rate||12000))} so'm</small></div>`:`<div class="price">${esc(p.price_text)}</div>`}
    ${deal?`<div class="pill" style="margin-top:6px">🤝 Siz uchun kelishilgan narx (ro'yxatda ${p.price}$)</div>`:""}
-   ${p.price?`<div class="row2" style="margin-top:10px">${p.category==="laptop"?`<button class="ghost" data-cmpwith="${p.sku}">⚖️ Solishtirish</button>`:""}<button class="ghost" data-share title="Ulashish">📤</button>${tg?.shareToStory&&tg.isVersionAtLeast?.("7.8")&&p.photos?.[0]?`<button class="ghost" data-story title="Storiga">📲</button>`:""}</div>`:""}${m?`<div class="msg">${m}</div>`:""}</div>
+   ${p.price?`<div class="row2" style="margin-top:10px">${p.category==="laptop"?`<button class="ghost" data-cmpwith="${p.sku}">⚖️ Solishtirish</button>`:""}<button class="ghost" data-share title="Ulashish">📤</button>${tg?.shareToStory&&tg.isVersionAtLeast?.("7.8")&&p.photos?.[0]?`<button class="ghost" data-story title="Storiga">📲</button>`:""}</div>${p.article?`<button class="ghost" data-article="${esc(p.article)}" style="width:100%;margin-top:8px">📖 Model haqida maqola</button>`:""}`:""}${m?`<div class="msg">${m}</div>`:""}</div>
   ${p.category==="laptop"?`<div class="sect"><div class="tiles">${[["Protsessor",p.cpu],["RAM",p.ram?p.ram+" GB":null],["SSD",p.ssd],["Ekran",p.screen]].filter(x=>x[1]).map(([k,v])=>`<div class="tile"><span>${k}</span><b>${esc(String(v).replace(/\s*\(.*?\)/,""))}</b></div>`).join("")}</div></div>`:""}
   <div class="sect"><h3>Holati</h3><dl class="kv">
    ${p.battery?`<dt>Batareya</dt><dd>${p.battery}%${p.battery_hours?" · "+esc(p.battery_hours):""}<div class="bar"><i style="width:${p.battery}%"></i></div></dd>`:""}
@@ -574,6 +574,8 @@ document.addEventListener("click", async e=>{
   if(d.copy){ try{ await navigator.clipboard.writeText(d.copy); toast("Nusxalandi"); }catch(x){ toast(d.copy); } return; }
   if(d.dl){ S.form.delivery=d.dl; if(d.dl==="bts"){ loadOffices(); S.form.pay="deposit"; } else if(S.form.pay==="deposit") S.form.pay="full"; return render(); }
   if(d.pay){ S.form.pay=d.pay; haptic(); return render(); }
+  // Telegraph article about the model: opens as Instant View inside Telegram.
+  if(d.article){ try{ tg?.openLink?.(d.article,{try_instant_view:true}); }catch(x){ window.open(d.article,"_blank"); } return; }
   if("map" in d){ const p=S.me.pickup; tg?.openLink?.(`https://maps.google.com/?q=${p.lat},${p.lng}`); return; }
   if("call" in d){ toast(S.me?.pickup?.phone||"+998 20 036 20 03"); try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"").replace(/\s/g,"")); }catch(x){} return; }
   if(d.payorder){ const o=S.orders.find(x=>String(x.id)===d.payorder); const now=o.pay_mode==="deposit"?o.deposit_uzs:o.total_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:o.pay_mode, paid0:o.paid_uzs||0, uniq:now%100, card:S.card, holder:S.holder, reserved_until:new Date(o.reserved_until).getTime()}; S.receipt=null; return go("pay"); }
