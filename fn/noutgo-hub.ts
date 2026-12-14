@@ -18,7 +18,7 @@ const CHANNEL = -1002274386795;
 const GROUP = -1004390038893;
 const PHONE = "+998 20 036 20 03";
 const REGIONS = ["Toshkent sh.", "Toshkent vil.", "Samarqand", "Buxoro", "Farg'ona", "Andijon", "Namangan", "Qashqadaryo", "Surxondaryo", "Xorazm", "Navoiy", "Jizzax", "Sirdaryo", "Qoraqalpog'iston"];
-const MENU = ["💻 Katalog", "🔎 Byudjet bo'yicha", "📦 Buyurtmalarim", "🎁 Do'stni taklif qilish", "💬 Admin bilan bog'lanish", "🛠 Admin panel"];
+const MENU = ["💻 Katalog", "🔎 Byudjet bo'yicha", "📦 Buyurtmalarim", "🎁 Do'stni taklif qilish", "💰 Keshbek", "💬 Admin bilan bog'lanish", "🛠 Admin panel"];
 const LEGACY = ["/on", "/off", "/status", "/info", "/address", "/emergency", "/location", "/help"];
 const ACTIVE = ["await_pay", "checking", "reserved", "paid", "ready", "shipped"];
 const INFO_POST = "https://t.me/noutgo_uz/1669";
@@ -87,6 +87,7 @@ const CUSTOMER_CMDS = [
   { command: "dokon", description: "Katalog ilovasini ochish" },
   { command: "buyurtmalar", description: "Buyurtmalarim va holati" },
   { command: "taklif", description: "Do'stni taklif qilish — pul mukofoti" },
+  { command: "keshbek", description: "Keshbek balansim" },
   { command: "savol", description: "Asosiy adminga savol yuborish" },
   { command: "yordam", description: "Yordam va aloqa" },
 ];
@@ -117,11 +118,56 @@ async function tester(from: any): Promise<Tester | null> {
   const role = (data as any).role === "admin" && from.id !== ADMIN ? "tester" : (data as any).role;
   return { user_id: from.id, role };
 }
+// ------------------------------------------------------------------ cashback (admin side + links)
+// Balances change only inside the cb_* SQL functions (row-locked, idempotent). Spend codes and gift codes are
+// random; only SHA-256 hashes are stored. Spend codes can be applied only by an admin, once, within 10 minutes.
+const usd = (c: number) => (Math.round(Number(c) || 0) / 100).toFixed(2).replace(/\.00$/, "");
+async function sha256hex(x: string) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(x)))].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+const CB_ERR: Record<string, string> = {
+  no_code: "Kod topilmadi.", code_used: "Bu kod allaqachon ishlatilgan.", code_expired: "Kod muddati tugagan (10 daqiqa). Mijoz yangi QR ochsin.",
+  bad_amount: "Summa noto'g'ri.", bad_order: "Buyurtma to'lanmagan holatda emas yoki boshqa mijozniki.", order_has_cashback: "Bu buyurtmaga keshbek allaqachon qo'llangan.",
+  nothing_to_use: "Ishlatiladigan balans yo'q (bonus faqat noutbukka va tasdiqlangan raqam bilan).", already_decided: "Bu so'rov allaqachon ko'rib chiqilgan.",
+  bad_price: "Narx 20–5000$ oralig'ida bo'lishi kerak.", no_gift: "Sovg'a topilmadi.", gift_used: "Bu sovg'a allaqachon olingan.", gift_expired: "Sovg'a muddati tugagan.",
+  own_gift: "O'zingizning sovg'angizni ola olmaysiz — uni do'stingizga yuboring.",
+};
+const cbMsg = (e: any) => { const k = Object.keys(CB_ERR).find((x) => String(e?.message ?? "").includes(x)); return k ? CB_ERR[k] : "Xatolik yuz berdi."; };
+// Admin opened a customer's spend QR (t.me/noutgo_robot?start=cb_<token>).
+async function cbScan(chat: number, adminId: number, token: string) {
+  const th = await sha256hex(token);
+  const { data: r } = await db.from("cb_redeems").select("id,user_id,status,expires_at").eq("token_hash", th).maybeSingle();
+  if (!r || r.status !== "issued" || new Date(r.expires_at) < new Date()) return send(chat, "⚠️ " + (!r ? CB_ERR.no_code : r.status !== "issued" ? CB_ERR.code_used : CB_ERR.code_expired));
+  const [{ data: b }, { data: ok }, { data: cu }, { data: os }] = await Promise.all([
+    db.rpc("cb_balance", { uid: r.user_id }).single(), db.rpc("cb_welcome_ok", { uid: r.user_id }),
+    db.from("customers").select("first_name,username,phone,phone_verified").eq("user_id", r.user_id).maybeSingle(),
+    db.from("orders").select("id,number,price_usd,total_uzs,state,cashback_c,products(model,category)").eq("user_id", r.user_id).in("state", ["await_pay", "reserved"]).eq("cashback_c", 0).order("id", { ascending: false }).limit(3),
+  ]);
+  const s = await session(adminId); s.step = { t: "cb", th, uid: r.user_id }; await setSession(adminId, s);
+  const bb: any = b ?? { main_c: 0, welcome_c: 0 };
+  const cap = await num("cb_cap_pct", 10);
+  const rows: any[] = (os ?? []).map((o: any) => [{ text: `🧾 #${o.number} — ${o.price_usd}$ ga qo'llash`, callback_data: `cbr:o:${o.id}`, style: "success" }]);
+  rows.push([{ text: "💻 Boshqa noutbuk xaridi", callback_data: "cbr:x:l" }, { text: "🎧 Aksessuar xaridi", callback_data: "cbr:x:a" }]);
+  rows.push([{ text: "❌ Bekor", callback_data: "cbr:cancel" }]);
+  return send(chat, `💰 <b>Keshbek kodi</b> (10 daqiqa amal qiladi)\n👤 ${esc(cu?.first_name ?? "")}${cu?.username ? " @" + esc(cu.username) : ""} · ID ${r.user_id}\n📞 ${cu?.phone ? esc(cu.phone) + (cu.phone_verified ? " ✅" : " (tasdiqlanmagan)") : "—"}\n\nKeshbek: <b>${usd(bb.main_c)}$</b>\n🎁 Bonus: <b>${usd(bb.welcome_c)}$</b>${bb.welcome_c ? (ok ? " (faqat noutbukka)" : " — ishlatib bo'lmaydi: raqam tasdiqlanmagan yoki shu raqamga bonus berilgan") : ""}\n\nXaridning ${cap}% igacha ishlatiladi. Qayerga qo'llaymiz?`, { reply_markup: { inline_keyboard: rows } });
+}
+async function cbApply(chat: number, adminId: number, purchase: number, laptop: boolean, orderId: number | null) {
+  const s = await session(adminId); const st = s.step;
+  if (st?.t !== "cb" && st?.t !== "cb_amt") return send(chat, "Avval mijozning QR kodini oching.");
+  const r = await db.rpc("cb_redeem_apply", { thash: st.th, admin: adminId, purchase, laptop, oid: orderId }).single();
+  s.step = null; await setSession(adminId, s);
+  if (r.error) return send(chat, "⚠️ " + cbMsg(r.error));
+  const x: any = r.data;
+  const { data: b } = await db.rpc("cb_balance", { uid: x.user_id }).single();
+  const left = (b as any)?.main_c ?? 0;
+  await send(x.user_id, `✅ <b>${usd(x.total_c)}$ keshbek</b> xaridingizga ishlatildi${x.used_welcome ? ` (shundan ${usd(x.used_welcome)}$ — bonus)` : ""}.\nQolgan keshbek: <b>${usd(left)}$</b>. Rahmat!`);
+  return send(chat, `✅ Ishlatildi: <b>${usd(x.total_c)}$</b>${x.used_welcome ? ` (bonus ${usd(x.used_welcome)}$ + keshbek ${usd(x.used_main)}$)` : ""}\n${orderId ? "Buyurtma summasi kamaytirildi." : `Mijozdan <b>${(purchase - x.total_c / 100).toFixed(2).replace(/\.00$/, "")}$</b> oling (${purchase}$ − ${usd(x.total_c)}$).`}`);
+}
+
 async function customer(from: any): Promise<{ row: any; isNew: boolean }> {
   const { data } = await db.from("customers").select("*").eq("user_id", from.id).maybeSingle();
   if (data) { await db.from("customers").update({ last_seen: new Date().toISOString(), first_name: from.first_name, username: from.username ?? null }).eq("user_id", from.id); return { row: data, isNew: false }; }
   const row = { user_id: from.id, first_name: from.first_name, username: from.username ?? null, lang: from.language_code ?? null };
-  await db.from("customers").insert(row);
+  const ins = await db.from("customers").insert(row);
+  if (!ins.error) await db.rpc("cb_grant_welcome", { uid: from.id }); // $7 welcome bonus, once per account
   return { row: { ...row, session: null, ref_code: null }, isNew: true };
 }
 async function session(uid: number) { const { data } = await db.from("customers").select("session").eq("user_id", uid).maybeSingle(); return (data?.session ?? {}) as any; }
@@ -172,7 +218,7 @@ async function activeOrder(productId: number) {
   return (await db.from("orders").select("id,user_id").eq("product_id", productId).in("state", ACTIVE).maybeSingle()).data;
 }
 function mainKb(isAdmin: boolean) {
-  const rows: any[] = [[{ text: "💻 Katalog" }, { text: "🔎 Byudjet bo'yicha" }], [{ text: "📦 Buyurtmalarim" }, { text: "🎁 Do'stni taklif qilish" }], [{ text: "💬 Admin bilan bog'lanish" }]];
+  const rows: any[] = [[{ text: "💻 Katalog" }, { text: "🔎 Byudjet bo'yicha" }], [{ text: "📦 Buyurtmalarim" }, { text: "🎁 Do'stni taklif qilish" }], [{ text: "💰 Keshbek" }, { text: "💬 Admin bilan bog'lanish" }]];
   if (isAdmin) rows.push([{ text: "🛠 Admin panel" }]);
   return { keyboard: rows, resize_keyboard: true, is_persistent: true };
 }
@@ -603,9 +649,18 @@ async function onTesterMessage(m: any, t: Tester) {
     if (r.ok && qmsg) react(to, qmsg, "❤");
     return send(chat, r.ok ? "✅ Javob mijozga yuborildi." : "⚠️ Yuborilmadi: " + esc(r.description));
   }
+  if (t.role === "admin" && s.step?.t === "cb_amt" && /^\d{1,5}([.,]\d{1,2})?\s*\$?$/.test(text.trim())) return cbApply(chat, from.id, Number(text.replace(",", ".").replace("$", "")), !!s.step.laptop, null);
+  if (t.role === "admin" && s.step?.t === "cb_claim" && /^\d{2,4}\s*\$?$/.test(text.trim())) {
+    const cid = s.step.id; s.step = null; await setSession(from.id, s);
+    const r = await db.rpc("cb_claim_decide", { cid, approve: true, price: parseInt(text, 10), admin: from.id });
+    if (r.error) return send(chat, "⚠️ " + cbMsg(r.error));
+    const { data: c } = await db.from("cb_claims").select("user_id,laptop").eq("id", cid).maybeSingle();
+    if (c) await send(c.user_id, `🎉 Xaridingiz tasdiqlandi: <b>${esc(c.laptop)}</b>\nSizga <b>${usd(r.data)}$ keshbek</b> tushdi! Keyingi xaridda ishlatishingiz yoki yaqinlaringizga sovg'a qilishingiz mumkin.`);
+    return send(chat, `✅ So'rov #${cid} tasdiqlandi: ${usd(r.data)}$ keshbek berildi.`);
+  }
   // Phone shared from the Mini App ("Telegram raqamimni olish") — save it quietly.
   if (m.contact && s.step?.t !== "phone") {
-    if (m.contact.user_id === from.id) { await db.from("customers").update({ phone: String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number }).eq("user_id", from.id); return send(chat, "✅ Raqamingiz saqlandi — ilovaga qayting."); }
+    if (m.contact.user_id === from.id) { await db.from("customers").update({ phone_verified: true, phone: String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number }).eq("user_id", from.id); return send(chat, "✅ Raqamingiz saqlandi — ilovaga qayting."); }
     return send(chat, "Iltimos, o'zingizning raqamingizni yuboring.");
   }
   // Customer question for the main admin.
@@ -630,7 +685,7 @@ async function onTesterMessage(m: any, t: Tester) {
   if (s.step?.t === "name" && text && !text.startsWith("/")) { s.cart.name = text.replace(/^👤\s*/, "").slice(0, 60); await setSession(from.id, s); return askPhone(chat, from); }
   if (s.step?.t === "phone" && (m.contact || /^\+?\d[\d\s-]{8,}$/.test(text))) {
     s.cart.phone = m.contact ? (String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number) : text.trim();
-    await setSession(from.id, s); await db.from("customers").update({ phone: s.cart.phone }).eq("user_id", from.id);
+    await setSession(from.id, s); await db.from("customers").update({ phone: s.cart.phone, ...(m.contact?.user_id === from.id ? { phone_verified: true } : {}) }).eq("user_id", from.id);
     return createOrder(chat, from, t);
   }
   if (s.step?.t === "offer" && /^\d{2,4}\s*\$?$/.test(text.trim())) return bid(chat, from, s.step.sku, parseInt(text, 10));
@@ -644,7 +699,17 @@ async function onTesterMessage(m: any, t: Tester) {
   if (cmd === "/start") {
     await log("bot", "start", from.id, null, { param: arg });
     syncCommands(chat, t.role).catch(() => {});
+    if (arg.startsWith("cb_")) return t.role === "admin" ? cbScan(chat, from.id, arg.slice(3)) : send(chat, "🔐 Bu keshbek kodi — uni faqat noutgo admini skanerlaydi. Kodni adminga ko'rsating.");
+    if (arg.startsWith("gift_")) {
+      const g = await db.rpc("cb_gift_claim", { chash: await sha256hex(arg.slice(5)), uid: from.id }).single();
+      if (g.error) return send(chat, "⚠️ " + cbMsg(g.error));
+      const gd: any = g.data;
+      await send(gd.from_user, `🎁 Siz yuborgan <b>${usd(gd.amount_c)}$</b> keshbekni ${esc(from.first_name)} oldi.`);
+      await sticker(chat, "🎉");
+      return send(chat, `🎁 <b>Sizga ${usd(gd.amount_c)}$ keshbek sovg'a qilindi!</b>\nUni noutgo'dan xarid qilganda ishlatasiz.`, { reply_markup: { inline_keyboard: [...(await appRow("💰 Keshbekni ko'rish", "#cb"))] } });
+    }
     if (arg.startsWith("ref_")) await applyReferral(from, arg.slice(4), isNew);
+    if (isNew) await send(chat, `🎁 <b>Sizga 7$ bonus berildi!</b> Birinchi noutbuk xaridingizda ishlatasiz (${await num("cb_welcome_days", 90)} kun amal qiladi).`);
     await sticker(chat, "👋");
     await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\n\n<b>noutgo</b> — tekshirilgan premium b/u noutbuklar.\n✅ Original zaryadka  ·  🛡 2 hafta kafolat\n🚚 BTS — butun O'zbekiston  ·  🏠 Toshkentda olib ketish${(await live()) ? "" : "\n\n<i>🧪 Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
     const sku = arg.split("_")[0].toUpperCase();
@@ -658,6 +723,11 @@ async function onTesterMessage(m: any, t: Tester) {
   if (cmd === "/solishtirish") return compareMenu(chat, "");
   if (cmd === "/buyurtmalar") return myOrders(chat, from.id);
   if (cmd === "/taklif") return referral(chat, from);
+  if (cmd === "/keshbek" || text === "💰 Keshbek") {
+    const { data: b } = await db.rpc("cb_balance", { uid: from.id }).single();
+    const bb: any = b ?? { main_c: 0, welcome_c: 0 };
+    return send(chat, `💰 <b>Keshbek balansingiz</b>\nKeshbek: <b>${usd(bb.main_c)}$</b>\n🎁 Bonus: <b>${usd(bb.welcome_c)}$</b> (faqat noutbukka)\n\nHar bir noutbukdan ${await num("cb_rate_pct", 2)}% keshbek. Ishlatish, sovg'a qilish va oldingi xaridni qo'shish — ilovada.`, { reply_markup: { inline_keyboard: await appRow("💰 Keshbek bo'limi", "#cb") } });
+  }
   if (cmd === "/dokon") { const row = await appRow("💻 Katalogni ochish"); return send(chat, row.length ? "💻 noutgo ilovasi — barcha noutbuklar, solishtirish va buyurtma.\n🌐 Sayt: noutgo.uz" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
   if (cmd === "/savol") { s.step = { t: "ask" }; await setSession(from.id, s); return send(chat, `✍️ <b>Savolingizni yozing</b> — matn, rasm yoki ovozli xabar.\nUni asosiy adminga yetkazaman.\n\n📞 Shoshilinch bo'lsa: ${PHONE}`, { reply_markup: { keyboard: [[{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } }); }
   if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/byudjet — narx bo'yicha tanlash\n/solishtirish — ikki modelni solishtirish\n/dokon — katalog ilovasi\n/buyurtmalar — buyurtmalarim va holati\n/taklif — do'stni taklif qilish, pul mukofoti\n/savol — asosiy adminga savol\n\n📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
@@ -684,6 +754,22 @@ async function onCallback(q: any) {
   const isAdmin = t.role === "admin";
   const clearKb = () => (mid ? tg("editMessageReplyMarkup", { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [] } }) : null);
   switch (k) {
+    case "cbc": { // admin decides a past-purchase claim
+      if (!isAdmin) return;
+      const cid = Number(b);
+      if (a === "no") { const r = await db.rpc("cb_claim_decide", { cid, approve: false, price: null, admin: from.id }); await clearKb(); if (r.error) return send(chat, "⚠️ " + cbMsg(r.error)); const { data: c } = await db.from("cb_claims").select("user_id,laptop").eq("id", cid).maybeSingle(); if (c) await send(c.user_id, `ℹ️ «${esc(c.laptop)}» xaridi bo'yicha so'rovingiz tasdiqlanmadi. Savol bo'lsa: @noutgo`); return send(chat, `❌ So'rov #${cid} rad etildi.`); }
+      const s = await session(from.id); s.step = { t: "cb_claim", id: cid }; await setSession(from.id, s); await clearKb();
+      return send(chat, `✍️ So'rov #${cid}: noutbuk necha dollarga sotilgan edi? Faqat raqam yozing (masalan <code>350</code>).`);
+    }
+    case "cbr": { // admin applies a scanned spend code
+      if (!isAdmin) return;
+      const s = await session(from.id);
+      if (a === "cancel") { s.step = null; await setSession(from.id, s); await clearKb(); return send(chat, "Bekor qilindi. Kod ishlatilmadi."); }
+      if (s.step?.t !== "cb" && s.step?.t !== "cb_amt") return send(chat, "Avval mijozning QR kodini oching.");
+      if (a === "o") { const { data: o } = await db.from("orders").select("id,price_usd,total_uzs,rate,products(category)").eq("id", Number(b)).maybeSingle(); if (!o) return; await clearKb(); return cbApply(chat, from.id, Number(o.price_usd), (o as any).products?.category === "laptop", o.id); }
+      if (a === "x") { s.step = { ...s.step, t: "cb_amt", laptop: b === "l" }; await setSession(from.id, s); await clearKb(); return send(chat, `✍️ ${b === "l" ? "Noutbuk" : "Aksessuar"} xaridi summasini dollarda yozing (masalan <code>350</code>).`); }
+      return;
+    }
     case "cat": return showCatalog(chat);
     case "budget": return budget(chat);
     case "bud": { const lo = Number(a), hi = Number(b); const list = (await products("laptop")).filter((p) => p.price_usd && p.price_usd >= lo && p.price_usd < hi); return showCatalog(chat, list, hi > 9000 ? (lo ? `💰 ${lo}$ dan yuqori` : "💻 Barcha noutbuklar") : `💰 ${lo}–${hi}$`); }
@@ -742,6 +828,8 @@ async function onCallback(q: any) {
         await send(ADMIN, `👥 Taklif bo'yicha xarid: ${who(from)} (#${o.number}) ← ID ${rf.referrer_id}. 14 kundan so'ng ${som(reward)} so'm mukofot to'lanadi.`);
       }
       await send(ADMIN, `🎉 #${o.number}: mijoz qabul qilganini tasdiqladi.${due(o) ? ` ⚠️ Qolgan to'lov: ${som(due(o))} so'm` : ""}`);
+      const earned = (await db.rpc("cb_award_order", { oid: o.id })).data ?? 0;
+      if (earned > 0) await send(chat, `💰 Sizga <b>${usd(earned)}$ keshbek</b> tushdi! Keyingi xaridda ishlatishingiz yoki yaqinlaringizga sovg'a qilishingiz mumkin.`);
       await sticker(chat, "🎉");
       if (due(o)) await send(chat, `💳 Eslatma: qolgan <b>${som(due(o))} so'm</b> to'lovni kartaga o'tkazib, chekini yuboring.`, { reply_markup: { inline_keyboard: [[{ text: "📎 Chekni yuborish", callback_data: `paid:${o.id}`, style: "primary" }]] } });
       return send(chat, `<b>Xaridingiz bilan tabriklaymiz!</b>\n🛡 Kafolat bugundan 2 hafta — tugashidan oldin eslatamiz.\n\nnoutgo'ni qanday baholaysiz?`, { message_effect_id: FX.party, reply_markup: { inline_keyboard: [[1, 2, 3, 4, 5].map((n) => ({ text: `${n} ⭐`, callback_data: `rt:${o.id}:${n}` }))] } });

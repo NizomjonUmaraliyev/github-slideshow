@@ -89,7 +89,10 @@ textarea{width:100%;border:0;background:var(--soft);color:var(--fg);border-radiu
 .upload{display:block;border:1.5px dashed var(--line);border-radius:14px;padding:18px;text-align:center;color:var(--muted)}.upload img{max-width:100%;max-height:200px;border-radius:10px;display:block;margin:0 auto 6px}
 .status{display:flex;gap:10px;padding:11px 13px;border-radius:12px;margin-top:10px;background:color-mix(in srgb,var(--warn) 12%,var(--bg))}.status.ok{background:color-mix(in srgb,var(--ok) 14%,var(--bg))}
 /* order progress */
-.badge{display:inline-block;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--soft)}
+.cbcard{background:var(--hero);color:#fff;border-radius:var(--r);margin:12px 16px 0;padding:18px;box-shadow:var(--shadow)}.cbcard small{opacity:.75;font-size:12.5px}.cbcard .big{font-size:34px;font-weight:800;letter-spacing:-.5px}.cbcard .wl{margin-top:10px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.12);font-size:13.5px}
+.qrbox{display:grid;place-items:center;padding:14px;background:#fff;border-radius:16px;margin:10px auto;width:max-content}.qrbox svg,.qrbox img{width:220px;height:220px;display:block}
+.hist div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13.5px}.hist div:last-child{border:0}.hist .p{color:var(--ok);font-weight:700}.hist .m{color:var(--bad);font-weight:700}
+.badge{display:inline-block;white-space:nowrap;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:var(--soft)}
 .badge.ok{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}.badge.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}.badge.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
 .steps{list-style:none;margin:10px 0 0;padding:0}.steps li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;position:relative;padding-bottom:12px;font-size:14px}
 .steps li::before{content:"";position:absolute;left:10px;top:22px;bottom:0;width:2px;background:var(--line)}.steps li:last-child::before{display:none}.steps li.done::before{background:var(--ok)}
@@ -167,6 +170,7 @@ const short = m => String(m).replace("Microsoft ","").replace("Surface ","").rep
 const cname = p => String(p.color||"").split(/[(•]/)[0].trim();
 const dot = p => { const c=String(p.color||""); return /silver|platinum|kumush/i.test(c)?"⚪":/gr[ae]y|kulrang/i.test(c)?"🔘":/black|qora/i.test(c)?"⚫":""; };
 const IC = {
+  cb:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2c-1.4 0-2.5-.5-3-1.5M12 6.5V8m0 8v1.5"/></svg>',
   search:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   sort:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M4 12h7M4 17h4M17 5v14m0 0-3-3m3 3 3-3"/></svg>',
   menu:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
@@ -385,6 +389,42 @@ function pay(){
    ${o.sent?`<div class="status">🔎 <div><b>Chek yuborildi.</b><br>Admin to'lov tushganini tasdiqlashi bilan bot sizga xabar beradi.</div></div>`:""}</div><div style="height:16px"></div>`;
 }
 
+/* ---------- cashback ---------- */
+const $u = c => (Math.round(Number(c)||0)/100).toFixed(2).replace(/\.00$/,"");
+const dd = t => t ? new Date(t).toLocaleDateString("ru-RU") : "";
+const CBK = {welcome:"🎁 Xush kelibsiz bonusi", purchase:"💻 Xarid uchun keshbek", claim:"🧾 Oldingi xarid", gift_out:"↗️ Sovg'a yuborildi", gift_in:"🎁 Sovg'a olindi", gift_return:"↩️ Sovg'a qaytdi", redeem:"🛒 Xaridda ishlatildi", adjust:"✏️ Tuzatish", expire:"⌛ Muddati tugadi"};
+const CLS = {pending:["warn","Ko'rib chiqilmoqda"], approved:["ok","Tasdiqlandi"], rejected:["bad","Rad etildi"]};
+function cbScreen(){
+  const c=S.cb; if(!c) return `<div class="empty">${stk("💰")}Yuklanmoqda…</div>`;
+  const r=c.rules, q=S.cbqr, today=new Date(), min=new Date(today); min.setMonth(min.getMonth()-r.claim_months);
+  const iso = d => d.toISOString().slice(0,10);
+  return `<div class="cbcard"><small>Keshbek balansi</small><div class="big">${$u(c.main_c)}$</div>
+    <small>${c.main_c>0&&c.main_until?`${dd(c.main_until)} gacha amal qiladi`:`Har bir noutbukdan ${r.rate}% qaytadi`}</small>
+    ${c.welcome_c>0?`<div class="wl">🎁 Bonus: <b>${$u(c.welcome_c)}$</b> — birinchi noutbuk xaridiga · ${dd(c.welcome_until)} gacha${c.welcome_ok?"":`<br><span style="opacity:.85">Ishlatish uchun Telegram raqamingizni tasdiqlang 👇</span>`}</div>`:""}</div>
+  ${c.welcome_c>0&&!c.phone_verified?`<div class="sect"><button class="ghost" data-cbverify style="width:100%">📱 Raqamni tasdiqlash</button></div>`:""}
+  <div class="sect"><h3>💳 Xaridda ishlatish</h3>
+    ${q&&new Date(q.until)>Date.now()?`<p style="margin:0;color:var(--muted);font-size:13px">Bu QR kodni admin skanerlaydi. Kod <b id="cbt">10:00</b> amal qiladi va faqat bir marta ishlaydi.</p><div class="qrbox" id="qr">${q.svg||"…"}</div>
+      <div class="row2"><button class="ghost" data-cbsend>📨 Adminga yuborish</button><button class="ghost" data-copy="${esc(q.link)}">Nusxalash</button></div>`
+    :`<p style="margin:0 0 10px;color:var(--muted);font-size:13px">Xarid summasining ${r.cap}% igacha keshbek bilan to'lanadi. Xarid paytida QR kodni adminga ko'rsating yoki yuboring.</p><button class="ghost ok" data-cbqr style="width:100%" ${c.main_c+c.welcome_c>0?"":"disabled"}>🔐 QR kod olish</button>`}</div>
+  <div class="sect"><h3>🎁 Yaqiningizga sovg'a qilish</h3><p style="margin:0 0 10px;color:var(--muted);font-size:13px">Keshbekni do'stingiz yoki qarindoshingizga yuboring — u noutgo'dan xarid qilganda ishlatadi. Havola 30 kun amal qiladi, olinmasa qaytadi. Bonus sovg'a qilinmaydi.</p>
+    <div class="row2"><div class="field" style="flex:1;margin:0"><input id="cbamt" inputmode="decimal" placeholder="Summa, $" ></div><button class="ghost" data-cbgift style="flex:0 0 auto;white-space:nowrap" ${c.main_c>=100?"":"disabled"}>Havola yaratish</button></div>
+    ${S.cbgift?`<div class="cardno" style="margin-top:10px"><div><small>Sovg'a havolasi · ${esc(S.cbgift.amount)}$</small><b style="font-size:12px;word-break:break-all">${esc(S.cbgift.link)}</b></div><button data-cbshare>Yuborish</button></div>`:""}
+    ${c.gifts.length?`<div class="hist" style="margin-top:8px">${c.gifts.map(g=>`<div><span>${$u(g.amount_c)}$ · ${dd(g.created_at)}</span><span class="badge ${g.status==="claimed"?"ok":g.status==="returned"?"":"warn"}">${{active:"Kutilmoqda",claimed:"Olindi",returned:"Qaytdi"}[g.status]}</span></div>`).join("")}</div>`:""}</div>
+  <div class="sect"><h3>🧾 Oldingi xaridni qo'shish</h3><p style="margin:0 0 10px;color:var(--muted);font-size:13px">Oxirgi ${r.claim_months} oyda noutgo'dan noutbuk olgan bo'lsangiz, so'rov yuboring. Admin tasdiqlagach ${r.rate}% keshbek tushadi.</p>
+    <div class="field"><label>Xarid sanasi</label><input type="date" id="cbdate" min="${iso(min)}" max="${iso(today)}"></div>
+    <div class="field"><label>Noutbuk modeli</label><input id="cblap" maxlength="120" placeholder="Masalan: MacBook Air M1 2020"></div>
+    <div class="field"><label>Izoh (ixtiyoriy)</label><input id="cbnote" maxlength="300" placeholder="Qayerdan, kim orqali olgansiz"></div>
+    <button class="ghost ok" data-cbclaim style="width:100%">So'rov yuborish</button>
+    ${c.claims.length?`<div class="hist" style="margin-top:8px">${c.claims.map(x=>`<div><span>${esc(x.laptop)}<br><small style="color:var(--muted)">${dd(x.purchase_date)}${x.amount_c?` · +${$u(x.amount_c)}$`:""}</small></span><span class="badge ${CLS[x.status][0]}">${CLS[x.status][1]}</span></div>`).join("")}</div>`:""}</div>
+  <div class="sect"><h3>Tarix</h3>${c.history.length?`<div class="hist">${c.history.map(h=>`<div><span>${CBK[h.kind]||h.kind}<br><small style="color:var(--muted)">${dd(h.created_at)}</small></span><span class="${h.amount_c>0?"p":"m"}">${h.amount_c>0?"+":""}${$u(h.amount_c)}$</span></div>`).join("")}</div>`:`<p style="margin:0;color:var(--muted)">Hozircha harakat yo'q.</p>`}</div>
+  <div class="sect"><h3>Qoidalar</h3><ul style="margin:0;padding-left:18px;color:var(--muted);font-size:13px;line-height:1.55">
+    <li>Har bir qabul qilingan noutbukdan ${r.rate}% keshbek.</li><li>Bir xaridda summaning ${r.cap}% igacha ishlatiladi.</li>
+    <li>Keshbek oxirgi tushgan kundan ${r.expire_months} oy amal qiladi.</li><li>7$ bonus — yangi mijozlarga, faqat noutbukka, ${r.welcome_days} kun; bir raqamga bir marta.</li>
+    <li>Keshbekni naqd pulga almashtirib bo'lmaydi.</li></ul></div><div style="height:16px"></div>`;
+}
+let cbTimer; function cbTick(){ clearInterval(cbTimer); cbTimer=setInterval(()=>{ const el=$("cbt"); if(!el||!S.cbqr) return clearInterval(cbTimer); let s=Math.max(0,Math.round((new Date(S.cbqr.until)-Date.now())/1000)); el.textContent=`${Math.floor(s/60)}:${String(s%60).padStart(2,"0")}`; if(!s){ S.cbqr=null; clearInterval(cbTimer); render(); } },1000); }
+function loadQrLib(){ return window.qrcode ? Promise.resolve() : new Promise((ok,no)=>{ const sc=document.createElement("script"); sc.src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"; sc.onload=ok; sc.onerror=no; document.head.appendChild(sc); }); }
+
 /* ---------- my orders ---------- */
 function steps(o){
   const L = o.delivery==="pickup" ? [["Buyurtma",1],["To'lov / band",["checking","reserved","ready","delivered","received"]],["Topshirildi",["delivered","received"]],["Qabul qilindi",["received"]]]
@@ -475,8 +515,8 @@ function aStats(){
 function render(){ if(!render._ready){ render._ready=1; requestAnimationFrame(()=>{ try{ tg?.ready?.(); }catch(x){} }); }
   const s=S.screen;
   const app=$("app"); app.classList.remove("enter"); void app.offsetWidth; if(render._last!==s) app.classList.add("enter"); render._last=s;
-  $("app").innerHTML = s==="home"?home(): s==="product"?product(): s==="compare"?compare(): s==="checkout"?checkout(): s==="pay"?pay(): s==="orders"?orders(): s==="ref"?ref(): dash();
-  const tabs=[["home","Katalog"],["compare","Solishtirish"],["orders","Buyurtmalar"],["ref","Taklif"]]; if (S.me?.role==="admin") tabs.push(["dash","Admin"]);
+  $("app").innerHTML = s==="home"?home(): s==="product"?product(): s==="compare"?compare(): s==="checkout"?checkout(): s==="pay"?pay(): s==="orders"?orders(): s==="ref"?ref(): s==="cb"?cbScreen(): dash();
+  const tabs=[["home","Katalog"],["compare","Solishtirish"],["orders","Buyurtmalar"],["cb","Keshbek"],["ref","Taklif"]]; if (S.me?.role==="admin") tabs.push(["dash","Admin"]);
   const T=$("tabs"); T.hidden=["product","checkout","pay"].includes(s); T.style.setProperty("--n",tabs.length);
   T.innerHTML=tabs.map(([k,l])=>`<button data-tab="${k}" class="${S.tab===k?"on":""}" aria-label="${l}">${IC[k]}<span>${l}</span></button>`).join("");
   second(null);
@@ -503,6 +543,7 @@ async function openTab(t){ S.tab=t; S.screen=t; render(); window.scrollTo(0,0);
   try{
     if(t==="orders"){ const j=await api("orders"); S.orders=j.orders; S.card=j.card; S.holder=j.holder; }
     if(t==="ref") S.ref=await api("ref");
+    if(t==="cb") S.cb=await api("cb");
     if(t==="dash") await loadAdmin();
     if(t==="home") await loadCatalog();
     if(S.screen===t) render();
@@ -556,6 +597,12 @@ document.addEventListener("click", async e=>{
   const t=e.target.closest("button,[data-open]"); if(!t) return; const d=t.dataset;
   try{
   if(d.tab) return openTab(d.tab);
+  if("cbqr" in d){ t.disabled=true; const j=await api("cb_qr",{}); let svg=""; try{ await loadQrLib(); const qr=qrcode(0,"M"); qr.addData(j.link); qr.make(); svg=qr.createSvgTag({cellSize:6,margin:2,scalable:true}); }catch(x){ svg=`<p style="color:#000;max-width:220px;word-break:break-all;font-size:12px">${esc(j.link)}</p>`; } S.cbqr={...j, svg}; haptic("medium"); render(); cbTick(); return; }
+  if("cbsend" in d){ if(!S.cbqr) return; tg?.openTelegramLink?.(`https://t.me/noutgo?text=${encodeURIComponent("Keshbek kodim: "+S.cbqr.link)}`); return; }
+  if("cbgift" in d){ const a=Number(($("cbamt")?.value||"").replace(",",".")); if(!(a>=1)) return toast("Kamida 1$ kiriting"); if(!(await confirm(`${a}$ keshbekni sovg'a havolasiga aylantirasizmi?`))) return; t.disabled=true; const j=await api("cb_gift",{amount:a}); S.cbgift={link:j.link, amount:a}; S.cb=await api("cb"); haptic("medium"); return render(); }
+  if("cbshare" in d){ const g=S.cbgift; if(!g) return; tg?.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent(g.link)}&text=${encodeURIComponent(`🎁 Sizga noutgo'dan ${g.amount}$ keshbek sovg'a qildim! Havolani oching — noutbuk olganda ishlatasiz.`)}`); return; }
+  if("cbclaim" in d){ const date=$("cbdate")?.value, laptop=($("cblap")?.value||"").trim(), note=($("cbnote")?.value||"").trim(); if(!date||laptop.length<2) return toast("Sana va modelni kiriting"); t.disabled=true; await api("cb_claim",{date,laptop,note}); celebrate("🧾","So'rov yuborildi","Admin tekshirib, bot orqali xabar beradi"); S.cb=await api("cb"); return render(); }
+  if("cbverify" in d){ if(!tg?.requestContact) return toast("Telegram'ni yangilang"); tg.requestContact(async ok=>{ if(!ok) return; for(let i=0;i<6;i++){ await new Promise(r=>setTimeout(r,1200)); S.cb=await api("cb").catch(()=>S.cb); if(S.cb.phone_verified) break; } toast(S.cb.phone_verified?"✅ Raqam tasdiqlandi":"Raqam hali kelmadi — birozdan so'ng qayta oching"); render(); }); return; }
   if(d.filter){ S.filter=d.filter; try{ tg?.HapticFeedback?.selectionChanged(); }catch(x){} return render(); }
   if(d.open){ S.pid=d.open; go("product"); haptic(); api("view",{sku:d.open}).catch(()=>{}); return; }
   if("menu" in d) return menuSheet();
@@ -640,6 +687,7 @@ try{ tg?.onEvent?.("activated", refresh); }catch(x){}
     S.items.slice(0,4).forEach(p=>{ const u=(p.thumbs||p.photos||[])[0]; if(u) (new Image()).src=u; });
     try{ if(tg.isVersionAtLeast?.("8.0")){ tg.checkHomeScreenStatus(s=>{ S.home=s; if(S.screen==="home") render(); }); tg.onEvent("homeScreenAdded",()=>{ S.home="added"; toast("✅ Bosh ekranga qo'shildi"); render(); }); } }catch(x){}
     if(location.hash==="#admin" && S.me.role==="admin") return openTab("dash");
+    if(location.hash==="#cb") return openTab("cb");
     const sku = sp.split("_")[0].toUpperCase();
     if(sku && S.items.some(p=>p.sku===sku)){ S.pid=sku; go("product"); } else render();
   }catch(e){

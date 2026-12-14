@@ -48,7 +48,10 @@ async function role(user: any) {
 async function touch(u: any) {
   const { data } = await db.from("customers").select("user_id").eq("user_id", u.id).maybeSingle();
   if (data) await db.from("customers").update({ first_name: u.first_name, username: u.username ?? null, last_seen: new Date().toISOString() }).eq("user_id", u.id);
-  else await db.from("customers").insert({ user_id: u.id, first_name: u.first_name, username: u.username ?? null, lang: u.language_code ?? null, prefers: "app" });
+  else {
+    const ins = await db.from("customers").insert({ user_id: u.id, first_name: u.first_name, username: u.username ?? null, lang: u.language_code ?? null, prefers: "app" });
+    if (!ins.error) await db.rpc("cb_grant_welcome", { uid: u.id }); // $7 welcome bonus, once per account
+  }
 }
 // Replay an admin action as a callback through the hub (same code path as the bot buttons).
 async function viaHub(from: any, data: string) {
@@ -167,7 +170,9 @@ async function received(u: any, b: any) {
     await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `👥 Taklif bo'yicha xarid: ${who(u)} (#${o.number}) ← ID ${rf.referrer_id}. 14 kundan so'ng ${som(reward)} so'm mukofot to'lanadi.` });
   }
   await tg("sendMessage", { chat_id: ADMIN, text: `🎉 #${o.number}: mijoz qabul qilganini tasdiqladi (ilova).` });
-  return { ok: true };
+  const earned = (await db.rpc("cb_award_order", { oid: o.id })).data ?? 0;
+  if (earned > 0) await tg("sendMessage", { chat_id: u.id, parse_mode: "HTML", text: `💰 Sizga <b>${usd(earned)}$ keshbek</b> tushdi! Keyingi xaridda ishlatishingiz yoki yaqinlaringizga sovg'a qilishingiz mumkin.` });
+  return { ok: true, cashback_c: earned };
 }
 async function feedback(u: any, b: any) {
   const { data: o } = await db.from("orders").select("id,number").eq("id", b.order_id).eq("user_id", u.id).maybeSingle();
@@ -208,6 +213,65 @@ async function accept(u: any, b: any) { // customer accepts a counter-offer
   await db.from("customers").update({ session: s }).eq("user_id", u.id);
   return { ok: true, price: s.deals[b.sku] };
 }
+// ------------------------------------------------------------------ cashback wallet (customer side)
+// Money moves only inside the cb_* SQL functions (row-locked, idempotent). Codes are random 256/192-bit values;
+// only their SHA-256 is stored, so a database read never reveals a usable code.
+const BOT_LINK = "https://t.me/noutgo_robot";
+const randCode = (bytes: number) => { const b = crypto.getRandomValues(new Uint8Array(bytes)); return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+async function sha256hex(s: string) { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))); }
+const usd = (c: number) => (Math.round(c) / 100).toFixed(2).replace(/\.00$/, "");
+const CB_ERR: Record<string, string> = {
+  date_out_of_range: "Sana oxirgi 5 oy ichida bo'lishi kerak.", too_many_pending: "Sizda 3 ta ko'rib chiqilayotgan so'rov bor — javobni kuting.",
+  duplicate_claim: "Bu xarid allaqachon yuborilgan.", min_1_usd: "Eng kamida 1$ yuborish mumkin.", too_many_gifts: "Bir vaqtda 5 tagacha faol sovg'a bo'lishi mumkin.",
+  insufficient: "Balans yetarli emas (bonusni sovg'a qilib bo'lmaydi).",
+};
+const cbErr = (e: any) => { const k = Object.keys(CB_ERR).find((x) => String(e?.message ?? "").includes(x)); return { error: k ? CB_ERR[k] : "Xatolik. Keyinroq urinib ko'ring." }; };
+async function cashback(u: any) {
+  await touch(u);
+  await db.rpc("cb_gift_return_expired", { uid: u.id });
+  const [bal, ok, cu, led, claims, gifts, s] = await Promise.all([
+    db.rpc("cb_balance", { uid: u.id }).single(),
+    db.rpc("cb_welcome_ok", { uid: u.id }),
+    db.from("customers").select("phone,phone_verified").eq("user_id", u.id).maybeSingle(),
+    db.from("cb_ledger").select("bucket,amount_c,kind,note,created_at").eq("user_id", u.id).order("id", { ascending: false }).limit(40),
+    db.from("cb_claims").select("id,purchase_date,laptop,status,amount_c,created_at").eq("user_id", u.id).order("id", { ascending: false }).limit(20),
+    db.from("cb_gifts").select("id,amount_c,status,expires_at,created_at").eq("from_user", u.id).order("id", { ascending: false }).limit(10),
+    settings(["cb_rate_pct", "cb_cap_pct", "cb_claim_months", "cb_expire_months", "cb_welcome_days"]),
+  ]);
+  const b: any = bal.data ?? { main_c: 0, welcome_c: 0 };
+  return {
+    main_c: b.main_c, welcome_c: b.welcome_c, welcome_until: b.welcome_until, main_until: b.main_until,
+    welcome_ok: !!ok.data, phone_verified: !!cu.data?.phone_verified,
+    rules: { rate: Number(s.cb_rate_pct ?? 2), cap: Number(s.cb_cap_pct ?? 10), claim_months: Number(s.cb_claim_months ?? 5), expire_months: Number(s.cb_expire_months ?? 12), welcome_days: Number(s.cb_welcome_days ?? 90) },
+    history: led.data ?? [], claims: claims.data ?? [], gifts: gifts.data ?? [],
+  };
+}
+async function cbQr(u: any) {
+  const token = randCode(32), until = (await db.rpc("cb_redeem_issue", { uid: u.id, thash: await sha256hex(token) })).data;
+  await log("cb_qr", u.id);
+  return { link: `${BOT_LINK}?start=cb_${token}`, until };
+}
+async function cbClaim(u: any, b: any) {
+  const date = String(b.date ?? ""), laptop = String(b.laptop ?? "").trim().slice(0, 120), note = String(b.note ?? "").trim().slice(0, 300);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || laptop.length < 2) return { error: "Sana va noutbuk modelini kiriting." };
+  const r = await db.rpc("cb_claim_submit", { uid: u.id, pdate: date, laptop_txt: laptop, note_txt: note });
+  if (r.error) return cbErr(r.error);
+  const cu = (await db.from("customers").select("phone").eq("user_id", u.id).maybeSingle()).data;
+  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML",
+    text: `🧾 <b>Keshbek so'rovi #${r.data}</b>\n${who(u)} · ID ${u.id}${cu?.phone ? " · " + esc(cu.phone) : ""}\n📅 Xarid sanasi: <b>${esc(date)}</b>\n💻 ${esc(laptop)}${note ? "\n📝 " + esc(note) : ""}\n\nTasdiqlasangiz, sotilgan narxni yozasiz — mijozga uning ${await setting("cb_rate_pct", "2")}% keshbek bo'lib tushadi.`,
+    reply_markup: { inline_keyboard: [[{ text: "✅ Tasdiqlash", callback_data: `cbc:ok:${r.data}`, style: "success" }, { text: "❌ Rad etish", callback_data: `cbc:no:${r.data}`, style: "danger" }]] } });
+  return { ok: true, id: r.data };
+}
+async function cbGift(u: any, b: any) {
+  const cents = Math.round(Number(b.amount) * 100);
+  if (!Number.isFinite(cents) || cents < 100) return { error: CB_ERR.min_1_usd };
+  const code = randCode(24);
+  const r = await db.rpc("cb_gift_create", { uid: u.id, amt: cents, chash: await sha256hex(code) });
+  if (r.error) return cbErr(r.error);
+  await log("cb_gift", u.id, null, { amount_c: cents });
+  return { ok: true, link: `${BOT_LINK}?start=gift_${code}`, amount: usd(cents) };
+}
+
 async function referral(u: any) {
   await touch(u);
   const { data: c } = await db.from("customers").select("ref_code").eq("user_id", u.id).maybeSingle();
@@ -337,7 +401,7 @@ Deno.serve(async (req) => {
   const adminOnly = () => json({ error: "admin only" }, 403);
   try {
     // Flood guard for actions that cost money (AI receipt check) or notify the admin. Admin is exempt.
-    const LIMITS: Record<string, [number, number]> = { receipt: [5, 600], order: [6, 3600], offer: [10, 600], feedback: [5, 600], received: [10, 600], cancel: [10, 600], accept: [20, 600], a_track: [30, 600] };
+    const LIMITS: Record<string, [number, number]> = { receipt: [5, 600], order: [6, 3600], offer: [10, 600], feedback: [5, 600], received: [10, 600], cancel: [10, 600], accept: [20, 600], a_track: [30, 600], cb_qr: [10, 600], cb_claim: [5, 3600], cb_gift: [5, 3600] };
     if (LIMITS[a ?? ""] && r !== "admin") {
       const [lim, win] = LIMITS[a!];
       const { data: okRl, error: rlErr } = await db.rpc("rl_hit", { p_key: `app:${a}:${user.id}`, p_limit: lim, p_window_s: win });
@@ -404,6 +468,10 @@ Deno.serve(async (req) => {
         return json({ orders: (data ?? []).map((o: any) => ({ ...o, rated: done.has(o.id) })), card: await setting("payment_card"), holder: await setting("payment_card_name") });
       }
       case "ref": return json(await referral(user));
+      case "cb": return json(await cashback(user));
+      case "cb_qr": return json(await cbQr(user));
+      case "cb_claim": return json(await cbClaim(user, body));
+      case "cb_gift": return json(await cbGift(user, body));
       case "dash": if (r !== "admin") return adminOnly(); return json(await dashboard());
       case "a_orders": if (r !== "admin") return adminOnly(); return json(await adminOrders());
       case "a_users": if (r !== "admin") return adminOnly(); return json(await adminUsers());
