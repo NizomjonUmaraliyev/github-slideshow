@@ -209,6 +209,11 @@ async function products(category?: string): Promise<P[]> {
   if (category) q = q.eq("category", category);
   return (await q).data ?? [];
 }
+// Sold or reserved items: say so, never show their old price.
+const gone = (p: any) => ["sold", "reserved"].includes(p?.status);
+async function soldNote(chat: number, p: any) {
+  return send(chat, `${p.status === "sold" ? "✅ Bu mahsulot sotilgan." : "🔒 Bu mahsulot hozir band qilingan."}\nSotuvdagi boshqa noutbuklarni ko'ring 👇`, { reply_markup: { inline_keyboard: [...(await appRow()), [{ text: "💻 Katalog", callback_data: "cat" }]] } });
+}
 async function bySku(sku: string): Promise<P | null> { return (await db.from("products").select("*").eq("sku", sku).maybeSingle()).data; }
 // Colour mark from the free-text colour field: silver/platinum ⚪, space gray 🔘, black ⚫.
 const dot = (p: P) => { const c = String(p.color ?? ""); return /silver|platinum|kumush/i.test(c) ? "⚪" : /gr[ae]y|kulrang/i.test(c) ? "🔘" : /black|qora/i.test(c) ? "⚫" : ""; };
@@ -270,6 +275,7 @@ async function cardKb(p: P, i: number) {
 async function showCard(chat: number, uid: number, sku: string, i = 0, editMsg?: number) {
   const p = await bySku(sku);
   if (!p) return send(chat, "Bu mahsulot topilmadi.");
+  if (gone(p)) return soldNote(chat, p);
   if (p.status !== "available") return send(chat, "Bu mahsulot sotilgan 🙏 Boshqa modellarni ko'ring.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const caption = await cardCaption(p, uid), kb = await cardKb(p, i);
   const photo = (p.photo_ids ?? [])[i];
@@ -279,7 +285,7 @@ async function showCard(chat: number, uid: number, sku: string, i = 0, editMsg?:
   return send(chat, caption, { reply_markup: kb });
 }
 async function showSpec(chat: number, sku: string) {
-  const p = await bySku(sku); if (!p) return;
+  const p = await bySku(sku); if (!p) return; if (gone(p)) return soldNote(chat, p);
   const row = (k: string, v: unknown) => (v ? `<tr><td>${k}</td><td>${esc(v)}</td></tr>` : "");
   const html = `<h3>📋 ${esc(p.model)}</h3><table bordered striped>${row("Protsessor", p.cpu)}${row("RAM", p.ram_gb ? p.ram_gb + "GB" : "")}${row("SSD", p.ssd)}${row("Ekran", p.screen)}${row("Grafika", p.gpu)}${row("Rang", p.color)}${row("Batareya", p.battery_pct ? p.battery_pct + "%" : "")}${row("Holati", p.cond_score)}${row("Kamchilik", p.defects)}${row("Izoh", p.description)}${row("Narx", priceTxt(p))}</table>`;
   const fb = `<b>📋 ${esc(p.model)}</b>\n` + [["Protsessor", p.cpu], ["RAM", p.ram_gb ? p.ram_gb + "GB" : ""], ["SSD", p.ssd], ["Ekran", p.screen], ["Grafika", p.gpu], ["Holati", p.cond_score], ["Kamchilik", p.defects], ["Narx", priceTxt(p)]].filter((x) => x[1]).map(([k, v]) => `${k}: ${esc(v)}`).join("\n");
@@ -288,14 +294,14 @@ async function showSpec(chat: number, sku: string) {
 
 // ------------------------------------------------------------------ offers
 async function askOffer(chat: number, uid: number, sku: string) {
-  const p = await bySku(sku); if (!p?.price_usd) return send(chat, "Bu mahsulot narxi bo'yicha admin bilan kelishiladi: @noutgo");
+  const p = await bySku(sku); if (gone(p)) return soldNote(chat, p); if (!p?.price_usd) return send(chat, "Bu mahsulot narxi bo'yicha admin bilan kelishiladi: @noutgo");
   const s = await session(uid); s.step = { t: "offer", sku }; await setSession(uid, s);
   const o = [5, 10, 20, 30].map((d) => p.price_usd - d);
   return send(chat, `💬 <b>${esc(short(p))}</b> — ${p.price_usd}$.\nQancha taklif qilasiz? Tugmani bosing yoki summani yozing (masalan: ${p.price_usd - 15}).`,
     { reply_markup: { inline_keyboard: [o.slice(0, 2).map((v) => ({ text: v + "$", callback_data: `bid:${sku}:${v}` })), o.slice(2).map((v) => ({ text: v + "$", callback_data: `bid:${sku}:${v}` })), [{ text: "⬅️ Kartaga qaytish", callback_data: `card:${sku}:0` }]] } });
 }
 async function bid(chat: number, from: any, sku: string, v: number) {
-  const p = await bySku(sku); if (!p?.price_usd) return;
+  const p = await bySku(sku); if (!p?.price_usd) return; if (gone(p)) return soldNote(chat, p);
   const uid = from.id, s = await session(uid);
   s.step = null; s.rounds = s.rounds ?? {}; s.rounds[sku] = (s.rounds[sku] ?? 0) + 1; s.deals = s.deals ?? {};
   const { data: off } = await db.from("offers").insert({ product_id: p.id, user_id: uid, amount_usd: v, round: s.rounds[sku] }).select("id").single();
@@ -561,7 +567,7 @@ async function compareMenu(chat: number, a: string) {
   return send(chat, "⚖️ Qaysi model bilan solishtiramiz?", { reply_markup: { inline_keyboard: list.filter((p) => p.sku !== a).map((p) => [{ text: `${dot(p)} ${short(p)} — ${p.price_usd}$`, callback_data: `cmpw:${a}:${p.sku}` }]) } });
 }
 async function compare(chat: number, a: string, b: string) {
-  const [p, q] = [await bySku(a), await bySku(b)]; if (!p || !q) return;
+  const [p, q] = [await bySku(a), await bySku(b)]; if (!p || !q) return; if (gone(p)) return soldNote(chat, p); if (gone(q)) return soldNote(chat, q);
   const r = (k: string, x: unknown, y: unknown) => `<tr><td>${k}</td><td>${esc(x ?? "—")}</td><td>${esc(y ?? "—")}</td></tr>`;
   const html = `<h3>⚖️ Solishtirish</h3><table bordered striped><tr><th></th><th>${esc(short(p))}</th><th>${esc(short(q))}</th></tr>${r("Narx", priceTxt(p), priceTxt(q))}${r("Protsessor", p.cpu, q.cpu)}${r("RAM", p.ram_gb + "GB", q.ram_gb + "GB")}${r("SSD", p.ssd, q.ssd)}${r("Ekran", p.screen, q.screen)}${r("Grafika", p.gpu, q.gpu)}${r("Batareya", p.battery_pct ? p.battery_pct + "%" : null, q.battery_pct ? q.battery_pct + "%" : null)}${r("Holati", p.cond_score, q.cond_score)}${r("Kamchilik", p.defects ?? "yo'q", q.defects ?? "yo'q")}</table>`;
   return rich(chat, html, `${short(p)}: ${p.price_usd}$ · ${short(q)}: ${q.price_usd}$`, { inline_keyboard: [[{ text: "🛒 " + short(p), callback_data: `ord:${p.sku}`, style: "success" }, { text: "🛒 " + short(q), callback_data: `ord:${q.sku}`, style: "success" }], [{ text: "⬅️ Katalog", callback_data: "cat" }]] });

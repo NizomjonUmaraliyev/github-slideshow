@@ -76,6 +76,15 @@ async function friendDiscount(uid: number) {
 }
 
 // ------------------------------------------------------------------ orders
+// Order add-ons: free software set-up (whitelist) and in-stock accessories priced from the DB, never from the client.
+const SOFTWARE: Record<string, string> = { chrome: "Google Chrome", telegram: "Telegram Desktop", libreoffice: "LibreOffice (bepul Office)", ms365: "Microsoft 365 (mijoz akkaunti/litsenziyasi bilan)", zoom: "Zoom", "7zip": "7-Zip", vlc: "VLC player" };
+async function addons(b: any) {
+  const software = [...new Set((Array.isArray(b.software) ? b.software : []).map(String))].filter((k) => k in SOFTWARE).map((k) => SOFTWARE[k as string]);
+  const skus = [...new Set((Array.isArray(b.accessories) ? b.accessories : []).map(String))].slice(0, 5);
+  const { data } = skus.length ? await db.from("products").select("sku,model,price_usd,category,status").in("sku", skus) : { data: [] as any[] };
+  const accessories = (data ?? []).filter((a: any) => a.category !== "laptop" && a.status === "available" && Number(a.price_usd) > 0).map((a: any) => ({ sku: a.sku, model: a.model, price_usd: Number(a.price_usd) }));
+  return { software, accessories, acc_usd: accessories.reduce((t: number, a: any) => t + a.price_usd, 0) };
+}
 async function createOrder(u: any, b: any) {
   const { data: p } = await db.from("products").select("*").eq("sku", b.sku).maybeSingle();
   if (!p || p.status !== "available" || !p.price_usd) return { error: "Mahsulot mavjud emas" };
@@ -90,21 +99,22 @@ async function createOrder(u: any, b: any) {
   const dfee = pickup ? 0 : (String(office!.region).startsWith("Toshkent") ? 30000 : 45000);
   const mode: "full" | "deposit" | "later" = pickup ? (["deposit", "later"].includes(b.pay) ? b.pay : "full") : (b.pay === "deposit" ? "deposit" : "full");
   const disc = await friendDiscount(u.id);
+  const ad = await addons(b), accUzs = ad.acc_usd * rate;
   const live = (await setting("shop_live", "0")) === "1";
   const ins = await db.from("orders").insert({
     number: "T-" + Date.now().toString(36), user_id: u.id, product_id: p.id, price_usd: price, rate, price_uzs: base, delivery: pickup ? "pickup" : "bts",
     region: pickup ? "Toshkent, Yunusobod (olib ketish)" : `${office!.region}, ${office!.city}`, bts_office: office ? `${office.name} (${office.code}) — ${office.address}` : null,
-    delivery_uzs: dfee, total_uzs: base + dfee - disc, name: String(b.name).slice(0, 60), phone: String(b.phone).slice(0, 30), pay_mode: mode === "later" ? "on_pickup" : mode,
+    delivery_uzs: dfee, total_uzs: base + accUzs + dfee - disc, addons: ad.software.length || ad.accessories.length ? { software: ad.software, accessories: ad.accessories } : null, name: String(b.name).slice(0, 60), phone: String(b.phone).slice(0, 30), pay_mode: mode === "later" ? "on_pickup" : mode,
     reserved_until: new Date(Date.now() + (mode === "later" ? 3 : 2) * 3600e3).toISOString(), channel: "app", is_test: !live, state: mode === "later" ? "reserved" : "await_pay",
   }).select("id").single();
   if (ins.error) return { error: "Bu noutbuk hozirgina band qilindi" };
-  const id = ins.data.id, uniq = 10 + (id % 90), total = base + dfee - disc + uniq, number = `N-${1000 + id}`;
+  const id = ins.data.id, uniq = 10 + (id % 90), total = base + accUzs + dfee - disc + uniq, number = `N-${1000 + id}`;
   const dep = mode === "deposit" ? (await num("deposit_uzs", 300000)) + uniq : 0;
   await db.from("orders").update({ number, total_uzs: total, deposit_uzs: dep }).eq("id", id);
   await db.from("customers").update({ phone: b.phone }).eq("user_id", u.id);
   await log("order", u.id, p.id, { number, total, mode });
   const { data: cu } = await db.from("customers").select("referred_by").eq("user_id", u.id).maybeSingle();
-  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🔔 <b>Yangi buyurtma #${number}</b> (ilova${live ? "" : ", test"})\n${who(u)} · ${esc(b.phone)}\n${esc(p.model)} — ${price}$\n${pickup ? "🏠 Olib ketish" : "🚚 BTS: " + esc(office!.name) + ", " + esc(office!.city)}\nTo'lov: ${mode === "full" ? "to'liq oldindan" : mode === "deposit" ? `band uchun ${som(dep)} so'm` : "ko'rib, keyin (3 soat band)"}\nJami: <b>${som(total)} so'm</b>${disc ? ` (taklif chegirmasi ${som(disc)})` : ""}${cu?.referred_by ? `\n👥 Taklif qilgan: ID ${cu.referred_by}` : ""}`, reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${id}` }]] } });
+  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🔔 <b>Yangi buyurtma #${number}</b> (ilova${live ? "" : ", test"})\n${who(u)} · ${esc(b.phone)}\n${esc(p.model)} — ${price}$${ad.accessories.map((a: any) => `\n➕ ${esc(a.model)} — ${a.price_usd}$`).join("")}${ad.software.length ? `\n💿 O'rnatish: ${ad.software.map(esc).join(", ")}` : ""}\n${pickup ? "🏠 Olib ketish" : "🚚 BTS: " + esc(office!.name) + ", " + esc(office!.city)}\nTo'lov: ${mode === "full" ? "to'liq oldindan" : mode === "deposit" ? `band uchun ${som(dep)} so'm` : "ko'rib, keyin (3 soat band)"}\nJami: <b>${som(total)} so'm</b>${disc ? ` (taklif chegirmasi ${som(disc)})` : ""}${cu?.referred_by ? `\n👥 Taklif qilgan: ID ${cu.referred_by}` : ""}`, reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${id}` }]] } });
   return { id, number, total, deposit: dep, discount: disc, mode, pay_now: mode === "deposit" ? dep : mode === "full" ? total : 0, uniq, card: await setting("payment_card"), holder: await setting("payment_card_name"), reserved_until: Date.now() + (mode === "later" ? 3 : 2) * 3600e3 };
 }
 
@@ -186,6 +196,7 @@ async function feedback(u: any, b: any) {
 
 async function offer(u: any, b: any) {
   const { data: p } = await db.from("products").select("*").eq("sku", b.sku).maybeSingle(); if (!p?.price_usd) return { error: "?" };
+  if (p.status !== "available") return { error: p.status === "sold" ? "Bu mahsulot sotilgan" : "Bu mahsulot hozir band qilingan" };
   const v = Number(b.v);
   if (!(v > 0)) return { error: "Summani kiriting" };
   await touch(u);
@@ -305,7 +316,7 @@ async function dashboard() {
   return { members, metrics, days, top, feed };
 }
 async function adminOrders() {
-  const { data } = await db.from("orders").select("id,number,state,user_id,total_uzs,deposit_uzs,paid_uzs,pay_mode,name,phone,delivery,region,bts_office,track_number,track_photo,is_test,channel,created_at,products(model)").order("id", { ascending: false }).limit(60);
+  const { data } = await db.from("orders").select("id,number,state,user_id,total_uzs,deposit_uzs,paid_uzs,pay_mode,name,phone,delivery,region,bts_office,track_number,track_photo,is_test,channel,created_at,addons,cashback_c,products(model)").order("id", { ascending: false }).limit(60);
   const rows = await Promise.all((data ?? []).map(async (o: any) => ({ ...o, track_photo_url: o.track_photo ? await imgUrl(o.track_photo) : null })));
   const { data: fb } = await db.from("feedback").select("order_id,rating,text").in("order_id", rows.map((o) => o.id));
   const f = Object.fromEntries((fb ?? []).map((x: any) => [x.order_id, x]));
@@ -462,7 +473,7 @@ Deno.serve(async (req) => {
       case "received": return json(await received(user, body));
       case "feedback": return json(await feedback(user, body));
       case "orders": {
-        const { data } = await db.from("orders").select("id,number,state,total_uzs,deposit_uzs,paid_uzs,pay_mode,delivery,region,bts_office,track_number,is_test,created_at,reserved_until,products(model,sku)").eq("user_id", user.id).order("id", { ascending: false }).limit(10);
+        const { data } = await db.from("orders").select("id,number,state,total_uzs,deposit_uzs,paid_uzs,pay_mode,delivery,region,bts_office,track_number,is_test,created_at,reserved_until,addons,cashback_c,products(model,sku)").eq("user_id", user.id).order("id", { ascending: false }).limit(10);
         const { data: fb } = await db.from("feedback").select("order_id").eq("user_id", user.id);
         const done = new Set((fb ?? []).map((x: any) => x.order_id));
         return json({ orders: (data ?? []).map((o: any) => ({ ...o, rated: done.has(o.id) })), card: await setting("payment_card"), holder: await setting("payment_card_name") });

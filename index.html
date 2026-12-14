@@ -35,6 +35,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:active{transform:scale(.
 .chips{display:flex;gap:8px;overflow-x:auto;padding:14px 16px 2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
 .chip{flex:none;border:0;background:var(--bg);color:var(--fg);border-radius:999px;padding:9px 14px;font-size:13.5px;font-weight:600;box-shadow:var(--shadow);display:inline-flex;align-items:center;gap:7px}
 .chip i{font-style:normal;font-size:11.5px;min-width:20px;height:20px;padding:0 6px;border-radius:999px;display:inline-grid;place-items:center;background:var(--soft);color:var(--muted)}
+.sect .chips{flex-wrap:wrap;padding:0;overflow:visible}.sect .chip{background:var(--soft);box-shadow:none}
 .chip.on{background:var(--btn);color:var(--btn-fg)}.chip.on i{background:rgba(255,255,255,.18);color:#fff}
 .test{margin:8px 16px 0;padding:9px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 13%,var(--bg));color:var(--warn);font-size:12.5px;font-weight:600}
 .promo{margin:8px 16px 0;padding:11px 14px;border-radius:16px;background:var(--bg);box-shadow:var(--shadow);font-size:13.5px}
@@ -337,17 +338,26 @@ function compare(){
    ${row("Kamchilik", a.defects||"yo'q", b.defects||"yo'q", a.defects?1:0, b.defects?1:0, true)}
    ${row("Rang", a.color, b.color)}
   </table>
-  <div class="row2" style="margin-top:12px"><button class="ghost" data-open="${a.sku}">🛒 ${esc(short(a.model))}</button><button class="ghost" data-open="${b.sku}">🛒 ${esc(short(b.model))}</button></div></div><div style="height:16px"></div>`;
+  <div class="row2" style="margin-top:12px"><button class="ghost" data-open="${a.sku}">🛒 ${esc(accName(a.model))}</button><button class="ghost" data-open="${b.sku}">🛒 ${esc(short(b.model))}</button></div></div><div style="height:16px"></div>`;
 }
 
 /* ---------- checkout ---------- */
+const SW = [["chrome","Google Chrome"],["telegram","Telegram Desktop"],["libreoffice","LibreOffice — bepul Office"],["ms365","Microsoft 365 — o'z akkauntingiz bilan"],["zoom","Zoom"],["7zip","7-Zip"],["vlc","VLC player"]];
+const accName = m => short(m).split("|")[0].trim();
+const laccs = () => S.items.filter(x=>x.category!=="laptop" && x.price);
+function addonsSect(){ const f=S.form, A=laccs();
+  return `<div class="sect"><h3>➕ Qo'shimcha xizmatlar</h3><p style="margin:0 0 8px;color:var(--muted);font-size:13px">Dasturlarni topshirishdan oldin bepul o'rnatib beramiz.</p>
+  <div class="chips">${SW.map(([k,l])=>`<button class="chip ${(f.sw||[]).includes(k)?"on":""}" data-sw="${k}">${(f.sw||[]).includes(k)?"✓ ":""}${esc(l)}</button>`).join("")}</div>
+  ${(f.sw||[]).includes("ms365")?`<p style="margin:8px 0 0;color:var(--muted);font-size:12.5px">Microsoft Office pullik — o'zingizning Microsoft akkauntingiz yoki litsenziyangiz bilan o'rnatamiz. Bepul muqobil: LibreOffice.</p>`:""}
+  ${A.length?`<h3 style="margin-top:14px">Aksessuar qo'shish</h3>${A.map(a=>`<button class="opt ${(f.acc||[]).includes(a.sku)?"on":""}" data-acc="${esc(a.sku)}"><b>${(f.acc||[]).includes(a.sku)?"✓ ":"＋ "}${esc(accName(a.model))} — ${priceOf(a)}$</b></button>`).join("")}`:""}</div>`; }
 function calc(){
   const p=S.items.find(x=>x.sku===S.pid), f=S.form, rate=S.me?.rate||12000;
   const office = (S.offices||[]).find(o=>o.code===f.office);
   const dfee = f.delivery==="pickup" ? 0 : office ? (office.region.startsWith("Toshkent")?30000:45000) : 0;
-  const base = priceOf(p)*rate, disc = S.me?.discount||0, total = base+dfee-disc;
+  const acc = laccs().filter(a=>(f.acc||[]).includes(a.sku)), accUzs = acc.reduce((t,a)=>t+priceOf(a),0)*rate;
+  const base = priceOf(p)*rate, disc = S.me?.discount||0, total = base+accUzs+dfee-disc;
   const now = f.pay==="full" ? total : f.pay==="deposit" ? (S.me?.deposit||300000) : f.delivery==="bts" ? total : 0;
-  return {p, office, dfee, base, disc, total, now};
+  return {p, office, dfee, base, disc, total, now, acc, accUzs};
 }
 function checkout(){
   const f=S.form, c=calc(), p=c.p, pk=S.me?.pickup||{};
@@ -373,7 +383,8 @@ function checkout(){
    <button class="opt ${f.pay==="full"?"on":""}" data-pay="full"><b>💳 Hozir to'liq to'lash</b><span>Barcha summani birdaniga o'tkazasiz.</span></button>`}
    <button class="ghost" data-info style="width:100%;margin-top:4px">ℹ️ To'lov va yetkazish tartibi</button></div>
   <div class="sect"><h3>Qabul qiluvchi</h3><button class="ghost" data-autofill style="width:100%;margin-bottom:10px">👤 Telegram profilimdan to'ldirish</button><div class="field"><label for="nm">Ism</label><input id="nm" value="${esc(f.name)}" autocomplete="name"></div><div class="field"><label for="ph">Telefon</label><input id="ph" inputmode="tel" value="${esc(f.phone)}" placeholder="+998 90 123 45 67" autocomplete="tel"></div></div>
-  <div class="sect"><h3>Hisob</h3><div class="sum"><span>Noutbuk</span><span>${so(c.base)} so'm</span><span>Yetkazish</span><span>${c.dfee?so(c.dfee)+" so'm":f.delivery==="pickup"?"bepul":"—"}</span>${c.disc?`<span>🎁 Taklif chegirmasi</span><span>−${so(c.disc)} so'm</span>`:""}<span class="t">Jami</span><span class="t">≈ ${so(c.total)} so'm</span>${f.pay!=="full"&&c.now!==c.total?`<span>Hozir to'lov</span><span><b>${c.now?"≈ "+so(c.now)+" so'm":"yo'q"}</b></span>`:""}</div></div><div style="height:16px"></div>`;
+  ${addonsSect()}
+  <div class="sect"><h3>Hisob</h3><div class="sum"><span>Noutbuk</span><span>${so(c.base)} so'm</span>${c.acc.map(a=>`<span>➕ ${esc(accName(a.model))}</span><span>${so(priceOf(a)*(S.me?.rate||12000))} so'm</span>`).join("")}${(f.sw||[]).length?`<span>💿 Dasturlar (${f.sw.length})</span><span>bepul</span>`:""}<span>Yetkazish</span><span>${c.dfee?so(c.dfee)+" so'm":f.delivery==="pickup"?"bepul":"—"}</span>${c.disc?`<span>🎁 Taklif chegirmasi</span><span>−${so(c.disc)} so'm</span>`:""}<span class="t">Jami</span><span class="t">≈ ${so(c.total)} so'm</span>${f.pay!=="full"&&c.now!==c.total?`<span>Hozir to'lov</span><span><b>${c.now?"≈ "+so(c.now)+" so'm":"yo'q"}</b></span>`:""}</div></div><div style="height:16px"></div>`;
 }
 function ready(){ const f=S.form; return f.name.trim() && f.phone.replace(/\D/g,"").length>=9 && (f.delivery==="pickup" || f.office); }
 
@@ -437,6 +448,7 @@ function orders(){
     const dead = ["cancelled","expired"].includes(o.state), fb=S.fb[o.id]||{rating:0,text:""};
     return `<div class="sect"><h2>#${esc(o.number)}${o.is_test?" 🧪":""}</h2><p style="margin:2px 0 8px">${esc(o.products?.model||"")} · ${so(o.total_uzs)} so'm<br><span class="badge ${badge(o.state)}">${ST[o.state]||o.state}</span> · ${o.delivery==="pickup"?"🏠 olib ketish":"🚚 BTS"} · ${PM[o.pay_mode]||""}</p>
      ${o.bts_office?`<p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">🏢 ${esc(o.bts_office)}</p>`:""}
+     ${o.addons?`<p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">${(o.addons.accessories||[]).map(x=>"➕ "+esc(accName(x.model))).join("<br>")}${o.addons.software?.length?`${o.addons.accessories?.length?"<br>":""}💿 ${o.addons.software.map(esc).join(", ")}`:""}</p>`:""}
      ${o.track_number?`<div class="cardno" style="padding:10px 12px;margin-bottom:8px"><div><small>BTS trek raqami</small><b style="font-size:15px">${esc(o.track_number)}</b></div><button data-copy="${esc(o.track_number)}">Nusxalash</button></div>`:""}
      ${dead?"":steps(o)}
      ${["await_pay","rejected"].includes(o.state)?`<button class="mainbtn" data-payorder="${o.id}" style="width:100%">💳 To'lov va chek</button>`:""}
@@ -565,7 +577,7 @@ async function placeOrder(){
   if(!ready()) return toast(S.form.delivery==="bts"&&!S.form.office?"BTS filialini tanlang":"Ism va telefon raqamini kiriting");
   const f=S.form; tg?.MainButton?.showProgress();
   try{
-    const o=await api("order",{sku:S.pid, delivery:f.delivery, pay:f.pay, office:f.office, name:f.name, phone:f.phone});
+    const o=await api("order",{sku:S.pid, delivery:f.delivery, pay:f.pay, office:f.office, name:f.name, phone:f.phone, software:f.sw||[], accessories:f.acc||[]});
     CS.set("buyer", JSON.stringify({name:f.name, phone:f.phone, region:f.region, city:f.city, office:f.office}));
     haptic("medium"); S.receipt=null; S.me.discount=0;
     if(!o.pay_now){ celebrate("🎉", `#${o.number} band qilindi`, "3 soat ichida keling — oldin qo'ng'iroq qiling"); return openTab("orders"); }
@@ -621,6 +633,7 @@ document.addEventListener("click", async e=>{
   if(d.copy){ try{ await navigator.clipboard.writeText(d.copy); toast("Nusxalandi"); }catch(x){ toast(d.copy); } return; }
   if(d.dl){ S.form.delivery=d.dl; if(d.dl==="bts"){ loadOffices(); S.form.pay="deposit"; } else if(S.form.pay==="deposit") S.form.pay="full"; return render(); }
   if(d.pay){ S.form.pay=d.pay; haptic(); return render(); }
+  if(d.sw||d.acc){ const k=d.sw?"sw":"acc", v=d.sw||d.acc, l=S.form[k]||[]; S.form[k]=l.includes(v)?l.filter(x=>x!==v):[...l,v]; try{ tg?.HapticFeedback?.selectionChanged(); }catch(x){} return render(); }
   // Telegraph article about the model: opens as Instant View inside Telegram.
   if(d.article){ try{ tg?.openLink?.(d.article,{try_instant_view:true}); }catch(x){ window.open(d.article,"_blank"); } return; }
   if("map" in d){ const p=S.me.pickup; tg?.openLink?.(`https://maps.google.com/?q=${p.lat},${p.lng}`); return; }
