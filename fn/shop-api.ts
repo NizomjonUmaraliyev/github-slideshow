@@ -39,6 +39,16 @@ async function verify(initData: string) {
   if (Date.now() / 1000 - Number(p.get("auth_date") ?? 0) > 86400) return null;
   return JSON.parse(p.get("user") ?? "null");
 }
+// noutgo.uz sign-in (web-auth): a session token stands in for initData on a few customer views.
+const WEB_OK = new Set(["me", "orders", "cb", "ref"]);
+async function webUser(token: string) {
+  if (token.length < 20 || token.length > 100) return null;
+  const { data: s } = await db.from("web_sessions").select("user_id").eq("token_hash", await sha256hex(token)).is("revoked_at", null).gt("expires_at", new Date().toISOString()).maybeSingle();
+  if (!s) return null;
+  await db.from("web_sessions").update({ last_seen: new Date().toISOString() }).eq("token_hash", await sha256hex(token));
+  const { data: c } = await db.from("customers").select("first_name,username,lang").eq("user_id", s.user_id).maybeSingle();
+  return { id: s.user_id, first_name: c?.first_name ?? "", username: c?.username ?? undefined, language_code: c?.lang ?? undefined };
+}
 async function role(user: any) {
   let { data } = await db.from("bot_testers").select("id,role,user_id").eq("user_id", user.id).maybeSingle();
   if (!data && user.username) { const r = await db.from("bot_testers").select("id,role,user_id").ilike("username", user.username).is("user_id", null).maybeSingle(); if (r.data) { await db.from("bot_testers").update({ user_id: user.id }).eq("id", r.data.id).is("user_id", null); data = r.data; } }
@@ -404,10 +414,15 @@ Deno.serve(async (req) => {
     const { data } = await db.from("bts_offices").select("code,region,city,name,address,hours").order("region").order("city").order("code");
     return new Response(JSON.stringify({ offices: data ?? [] }), { headers: { "content-type": "application/json", "cache-control": "public, max-age=86400", ...CORS } });
   }
-  const user = await verify(req.headers.get("x-init-data") ?? "");
+  // Mini App: Telegram's signed initData. noutgo.uz: a web session from web-auth (sent by the site's Worker),
+  // limited to the customer's own read-only views and never admin rights.
+  let user = await verify(req.headers.get("x-init-data") ?? ""), web = false;
+  if (!user && req.headers.get("x-web-session")) { user = await webUser(req.headers.get("x-web-session")!); web = !!user; }
   if (!user) return json({ error: "Telegram orqali oching" }, 401);
-  const r = await role(user);
+  if (web && !WEB_OK.has(a ?? "")) return json({ error: "web" }, 403);
+  let r = await role(user);
   if (!r) return json({ error: "closed", message: "Tez orada ishga tushadi" }, 403);
+  if (web && r === "admin") r = "customer";
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   const adminOnly = () => json({ error: "admin only" }, 403);
   try {
@@ -420,7 +435,7 @@ Deno.serve(async (req) => {
     }
     switch (a) {
       case "me": {
-        await touch(user); await log("open", user.id, null, { start: body.start ?? null });
+        await touch(user); await log(web ? "web_open" : "open", user.id, null, { start: body.start ?? null });
         const loc = JSON.parse((await setting("shop_location")) || "null");
         const cu = (await db.from("customers").select("phone").eq("user_id", user.id).maybeSingle()).data;
         return json({ user: { id: user.id, first_name: user.first_name, last_name: user.last_name ?? "", phone: cu?.phone ?? null }, info_post: INFO_POST, role: r, rate: await num("usd_rate", 12000), live: (await setting("shop_live", "0")) === "1", deposit: await num("deposit_uzs", 300000), discount: await friendDiscount(user.id), pickup: { address: await setting("address_text"), phone: PHONE, lat: loc?.latitude, lng: loc?.longitude } });

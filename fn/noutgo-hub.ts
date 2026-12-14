@@ -640,6 +640,34 @@ async function adminTrackPhoto(m: any): Promise<boolean> {
   return true;
 }
 
+// ------------------------------------------------------------------ noutgo.uz sign-in (see web-auth)
+// The site shows a one-time link t.me/noutgo_robot?start=web_<code>. The customer confirms here; the browser that
+// started the login (and only it) then receives a session. Phone codes are sent by web-auth; their ❌ button lands here too.
+async function webLoginAsk(chat: number, code: string) {
+  const { data: w } = await db.from("web_logins").select("id,status,expires_at,ua,place").eq("link_hash", await sha256hex(code)).eq("kind", "tg").maybeSingle();
+  if (!w || w.status !== "pending" || Date.parse(w.expires_at) < Date.now()) return send(chat, "⌛ Bu kirish havolasi eskirgan yoki ishlatilgan.\nnoutgo.uz saytida «Telegram orqali kirish» tugmasini qayta bosing.");
+  const ua = String(w.ua ?? "");
+  const dev = (/Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /YaBrowser/.test(ua) ? "Yandex" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Brauzer") +
+    (/Android/.test(ua) ? " · Android" : /iPhone|iPad/.test(ua) ? " · iOS" : /Windows/.test(ua) ? " · Windows" : /Mac OS X/.test(ua) ? " · macOS" : /Linux/.test(ua) ? " · Linux" : "");
+  return send(chat, `🔐 <b>noutgo.uz saytiga kirish</b>\n\n💻 ${esc(dev)}${w.place ? "\n📍 " + esc(w.place) : ""}\n\nSaytda tugmani <b>hozir o'zingiz</b> bosgan bo'lsangiz — tasdiqlang. Sayt buyurtmalaringiz, keshbek va takliflaringizni ko'rsatadi.\nHavolani boshqa odam yuborgan bo'lsa — «Men emasman»ni bosing.`,
+    { reply_markup: { inline_keyboard: [[{ text: "✅ Ha, kirish", callback_data: `wl:ok:${w.id}`, style: "success" }, { text: "❌ Men emasman", callback_data: `wl:no:${w.id}`, style: "danger" }]] } });
+}
+async function webLoginDecide(chat: number, mid: number | undefined, from: any, ok: boolean, id: string) {
+  const edit = (text: string) => (mid ? tg("editMessageText", { chat_id: chat, message_id: mid, text, parse_mode: "HTML", reply_markup: { inline_keyboard: [] } }) : send(chat, text));
+  if (!/^[0-9a-f-]{36}$/.test(id)) return;
+  const now = new Date().toISOString();
+  if (!ok) {
+    // A phone code can only be cancelled by the customer it was sent to.
+    const { data } = await db.from("web_logins").update({ status: "denied", decided_at: now }).eq("id", id).eq("status", "pending").or(`kind.eq.tg,user_id.eq.${Number(from.id)}`).select("id");
+    return edit(data?.length ? "❌ <b>Rad etildi.</b> Bu brauzer hisobingizga kira olmaydi." : "Bu so'rov allaqachon yopilgan.");
+  }
+  const { data } = await db.from("web_logins").update({ status: "approved", user_id: from.id, decided_at: now }).eq("id", id).eq("kind", "tg").eq("status", "pending").gt("expires_at", now).select("id");
+  if (!data?.length) return edit("⌛ Bu kirish so'rovi eskirgan. Saytda qayta urinib ko'ring.");
+  await edit("✅ <b>Kirish tasdiqlandi.</b> Brauzerga qayting — sahifa o'zi ochiladi.");
+  const { data: c } = await db.from("customers").select("phone_verified").eq("user_id", from.id).maybeSingle();
+  if (!c?.phone_verified) await send(chat, "📱 Keyingi safar saytga <b>telefon raqam</b> bilan ham kirishingiz uchun raqamingizni ulang (bir marta):", { reply_markup: { keyboard: [[{ text: "📱 Raqamni ulash", request_contact: true }], [{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } });
+}
+
 // ------------------------------------------------------------------ private chat (testers)
 async function onTesterMessage(m: any, t: Tester) {
   const chat = m.chat.id, from = m.from, text: string = m.text ?? "";
@@ -666,7 +694,7 @@ async function onTesterMessage(m: any, t: Tester) {
   }
   // Phone shared from the Mini App ("Telegram raqamimni olish") — save it quietly.
   if (m.contact && s.step?.t !== "phone") {
-    if (m.contact.user_id === from.id) { await db.from("customers").update({ phone_verified: true, phone: String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number }).eq("user_id", from.id); return send(chat, "✅ Raqamingiz saqlandi — ilovaga qayting."); }
+    if (m.contact.user_id === from.id) { await db.from("customers").update({ phone_verified: true, phone: String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number }).eq("user_id", from.id); return send(chat, "✅ Raqamingiz saqlandi. Endi noutgo.uz saytiga raqam bilan ham kira olasiz.", { reply_markup: mainKb(t.role === "admin") }); }
     return send(chat, "Iltimos, o'zingizning raqamingizni yuboring.");
   }
   // Customer question for the main admin.
@@ -705,6 +733,7 @@ async function onTesterMessage(m: any, t: Tester) {
   if (cmd === "/start") {
     await log("bot", "start", from.id, null, { param: arg });
     syncCommands(chat, t.role).catch(() => {});
+    if (arg.startsWith("web_")) return webLoginAsk(chat, arg.slice(4));
     if (arg.startsWith("cb_")) return t.role === "admin" ? cbScan(chat, from.id, arg.slice(3)) : send(chat, "🔐 Bu keshbek kodi — uni faqat noutgo admini skanerlaydi. Kodni adminga ko'rsating.");
     if (arg.startsWith("gift_")) {
       const g = await db.rpc("cb_gift_claim", { chash: await sha256hex(arg.slice(5)), uid: from.id }).single();
@@ -759,6 +788,7 @@ async function onCallback(q: any) {
   await ack();
   const isAdmin = t.role === "admin";
   const clearKb = () => (mid ? tg("editMessageReplyMarkup", { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [] } }) : null);
+  if (k === "wl") return webLoginDecide(chat, mid, from, a === "ok", d.slice(6));
   switch (k) {
     case "cbc": { // admin decides a past-purchase claim
       if (!isAdmin) return;
