@@ -2,6 +2,7 @@
 // Every call carries Telegram's signed initData; only bot_testers may use it while testing.
 // Admin order actions are replayed through noutgo-hub so the bot and the app share one order lifecycle.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { route, adminGroup, topicFor } from "./_admin_route.ts";
 import { Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -15,7 +16,7 @@ const enc = new TextEncoder();
 async function hmac(key: ArrayBuffer | Uint8Array, msg: string) { const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]); return new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg))); }
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 async function sha(s: string) { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))).slice(0, 48); }
-async function tg(m: string, b: Record<string, unknown>) { const r = await fetch(`https://api.telegram.org/bot${BOT}/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); return r.json(); }
+async function tg(m: string, b: Record<string, unknown>) { b = await route(m, b, (k) => setting(k)); const r = await fetch(`https://api.telegram.org/bot${BOT}/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }); return r.json(); }
 const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const som = (n: number) => Math.round(Number(n) || 0).toLocaleString("ru-RU").replace(/[  ,]/g, " ");
 async function setting(k: string, d = "") { const { data } = await db.from("bot_settings").select("value").eq("key", k).maybeSingle(); return data?.value ?? d; }
@@ -140,7 +141,9 @@ async function readReceipt(bytes: Uint8Array, mime: string) {
 async function upload(chat: number, bin: Uint8Array, mime: string, caption: string, markup?: unknown) {
   const isImg = mime.startsWith("image/");
   const fd = new FormData();
-  fd.append("chat_id", String(chat)); fd.append("parse_mode", "HTML");
+  const g = chat === ADMIN ? await adminGroup((k) => setting(k)) : null;
+  fd.append("chat_id", String(g ? g.id : chat)); fd.append("parse_mode", "HTML");
+  if (g?.topics[topicFor("sendPhoto", { caption })]) fd.append("message_thread_id", String(g.topics[topicFor("sendPhoto", { caption })]));
   fd.append(isImg ? "photo" : "document", new Blob([bin], { type: mime }), isImg ? "rasm.jpg" : "fayl.pdf");
   fd.append("caption", caption);
   if (markup) fd.append("reply_markup", JSON.stringify(markup));

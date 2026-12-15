@@ -5,6 +5,7 @@
 //  • Channel: deletes "photo updated" notices; logs posts / joins / leaves / reactions / comments.
 //  While shop_live = 0 every order is a test order: real stock and the channel are never touched.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { ctx, route, adminGroup, forget as forgetGroup, TOPICS } from "./_admin_route.ts";
 
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -32,6 +33,7 @@ async function sha(s: string) {
   return [...new Uint8Array(h)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48);
 }
 async function tg(method: string, body: Record<string, unknown>) {
+  body = await route(method, body, (k) => setting(k));
   const r = await fetch(`https://api.telegram.org/bot${BOT}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!j.ok) console.error("tg", method, j.description);
@@ -144,7 +146,8 @@ async function cbScan(chat: number, adminId: number, token: string) {
   const s = await session(adminId); s.step = { t: "cb", th, uid: r.user_id }; await setSession(adminId, s);
   const bb: any = b ?? { main_c: 0, welcome_c: 0 };
   const cap = await num("cb_cap_pct", 10);
-  const rows: any[] = (os ?? []).map((o: any) => [{ text: `🧾 #${o.number} — ${o.price_usd}$ ga qo'llash`, callback_data: `cbr:o:${o.id}`, style: "success" }]);
+  const usable = (price: number, laptop: boolean) => Math.min(bb.main_c + (laptop && ok ? bb.welcome_c : 0), Math.floor(price * cap));
+  const rows: any[] = (os ?? []).map((o: any) => { const u = usable(Number(o.price_usd), o.products?.category === "laptop"); return u > 0 ? [{ text: `✅ #${o.number} ga ${usd(u)}$ ishlatish`, callback_data: `cbr:o:${o.id}`, style: "success" }] : null; }).filter(Boolean);
   rows.push([{ text: "💻 Boshqa noutbuk xaridi", callback_data: "cbr:x:l" }, { text: "🎧 Aksessuar xaridi", callback_data: "cbr:x:a" }]);
   rows.push([{ text: "❌ Bekor", callback_data: "cbr:cancel" }]);
   return send(chat, `💰 <b>Keshbek kodi</b> (10 daqiqa amal qiladi)\n👤 ${esc(cu?.first_name ?? "")}${cu?.username ? " @" + esc(cu.username) : ""} · ID ${r.user_id}\n📞 ${cu?.phone ? esc(cu.phone) + (cu.phone_verified ? " ✅" : " (tasdiqlanmagan)") : "—"}\n\nKeshbek: <b>${usd(bb.main_c)}$</b>\n🎁 Bonus: <b>${usd(bb.welcome_c)}$</b>${bb.welcome_c ? (ok ? " (faqat noutbukka)" : " — ishlatib bo'lmaydi: raqam tasdiqlanmagan yoki shu raqamga bonus berilgan") : ""}\n\nXaridning ${cap}% igacha ishlatiladi. Qayerga qo'llaymiz?`, { reply_markup: { inline_keyboard: rows } });
@@ -160,6 +163,76 @@ async function cbApply(chat: number, adminId: number, purchase: number, laptop: 
   const left = (b as any)?.main_c ?? 0;
   await send(x.user_id, `✅ <b>${usd(x.total_c)}$ keshbek</b> xaridingizga ishlatildi${x.used_welcome ? ` (shundan ${usd(x.used_welcome)}$ — bonus)` : ""}.\nQolgan keshbek: <b>${usd(left)}$</b>. Rahmat!`);
   return send(chat, `✅ Ishlatildi: <b>${usd(x.total_c)}$</b>${x.used_welcome ? ` (bonus ${usd(x.used_welcome)}$ + keshbek ${usd(x.used_main)}$)` : ""}\n${orderId ? "Buyurtma summasi kamaytirildi." : `Mijozdan <b>${(purchase - x.total_c / 100).toFixed(2).replace(/\.00$/, "")}$</b> oling (${purchase}$ − ${usd(x.total_c)}$).`}`);
+}
+
+// ------------------------------------------------------------------ control group (owner's forum supergroup)
+const GROUP_HELP = `<b>noutgo boshqaruv guruhi</b>
+Xabarlar mavzularga tushadi: ${TOPICS.map(([, n]) => n).join(" · ")}.
+
+/sync — kanal jadvali va sotilgan e'lonlarni yangilash
+/stock — sotuvdagi mahsulotlar
+/sold SKU — sotildi deb belgilash (kanal o'zi yangilanadi)
+/cb — keshbek holati
+/stats · /orders · /admin — avvalgidek
+/help — shu ro'yxat`;
+async function fnCall(name: string, body: Record<string, unknown>) {
+  const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ t: await setting("selftest_token"), ...body }) });
+  return r.json().catch(() => ({ ok: r.ok }));
+}
+async function bindGroup(m: any) {
+  const chat = m.chat.id;
+  if (!m.chat.is_forum) return send(chat, "Avval guruh sozlamalarida <b>Topics (Mavzular)</b> ni yoqing, keyin /bind ni qayta yuboring.");
+  const old = await adminGroup((k) => setting(k));
+  const topics: Record<string, number> = old?.id === chat ? { ...old.topics } : {};
+  for (const [key, name, color] of TOPICS) {
+    if (topics[key]) continue;
+    const r = await tg("createForumTopic", { chat_id: chat, name, icon_color: color });
+    if (!r.ok) return send(chat, `⚠️ Mavzu yaratib bo'lmadi: ${esc(r.description)}\nBotni guruhda <b>admin</b> qiling va «Mavzularni boshqarish» huquqini bering.`);
+    topics[key] = r.result.message_thread_id;
+  }
+  await setSetting("admin_group", JSON.stringify({ id: chat, topics }));
+  forgetGroup();
+  await send(chat, `✅ Guruh ulandi. Bundan buyon barcha bildirishnomalar shu yerga keladi.\n\n${GROUP_HELP}`);
+  for (const [key, name] of TOPICS) await tg("sendMessage", { chat_id: chat, message_thread_id: topics[key], text: `${name} — shu mavzu.` });
+}
+async function groupCommand(m: any, t: Tester) {
+  const chat = m.chat.id, text: string = m.text ?? "";
+  const [cmd0] = text.split(/\s+/); const cmd = cmd0.split("@")[0]; const arg = text.slice(cmd0.length).trim();
+  if (cmd === "/bind") return bindGroup(m);
+  if (cmd === "/help" || cmd === "/start") return send(chat, GROUP_HELP);
+  if (cmd === "/sync") {
+    const { data: sold } = await db.from("products").select("channel_msg_id").eq("status", "sold").not("channel_msg_id", "is", null).order("id", { ascending: false }).limit(30);
+    const s = await fnCall("channel-sold", { ids: (sold ?? []).map((x: any) => x.channel_msg_id) });
+    const c = await fnCall("channel-catalog", { mode: "auto" });
+    const fixed = Array.isArray(s) ? s.filter((x: any) => x.ok).length : 0;
+    return send(chat, `🔄 Sinxron: kanal jadvali ${c.ok ? "yangilandi ✅" : "⚠️ " + esc(c.description ?? "xato")}, sotilgan e'lonlar: ${fixed} ta tuzatildi.`);
+  }
+  if (cmd === "/stock") {
+    const items = await products();
+    return send(chat, items.length ? `📦 <b>Sotuvda: ${items.length}</b>\n` + items.map((p) => `<code>${esc(p.sku)}</code> ${esc(short(p))} — ${priceTxt(p)}`).join("\n") : "📦 Sotuvda hech narsa yo'q.");
+  }
+  if (cmd === "/sold") {
+    const p = arg ? await bySku(arg.toUpperCase()) : null;
+    if (!p) return send(chat, "Foydalanish: <code>/sold SKU</code> (/stock dan oling)");
+    if (p.status === "sold") return send(chat, `${esc(short(p))} allaqachon sotilgan.`);
+    await db.from("products").update({ status: "sold" }).eq("id", p.id);
+    const s = p.channel_msg_id ? await fnCall("channel-sold", { ids: [p.channel_msg_id] }) : null;
+    await db.from("bot_settings").upsert({ key: "catalog_dirty", value: "1" });
+    const c = await fnCall("channel-catalog", { mode: "auto" });
+    return send(chat, `✅ ${esc(short(p))} — sotildi. Kanal e'loni: ${s ? (s[0]?.ok || s[0]?.skipped ? "yangilandi" : "⚠️ " + esc(s[0]?.err ?? s[0]?.error ?? "?")) : "bog'lanmagan"}, jadval: ${c.ok ? "yangilandi" : "⚠️"}.`);
+  }
+  if (cmd === "/cb") {
+    const [{ data: w }, { count: pend }, { data: l }] = await Promise.all([
+      db.from("cb_ledger").select("bucket,amount_c"),
+      db.from("cb_claims").select("*", { count: "exact", head: true }).eq("status", "pending"),
+      db.from("cb_ledger").select("kind,amount_c").gte("created_at", new Date(Date.now() - 7 * 864e5).toISOString()),
+    ]);
+    const sum = (a: any[] | null, f: (x: any) => boolean) => (a ?? []).filter(f).reduce((t, x) => t + x.amount_c, 0);
+    return send(chat, `💰 <b>Keshbek</b>\nMijozlardagi balans: ${usd(sum(w, (x) => x.bucket === "main"))}$ + bonus ${usd(sum(w, (x) => x.bucket === "welcome"))}$\nKutilayotgan so'rovlar: ${pend ?? 0}\n7 kunda berildi: ${usd(sum(l, (x) => x.amount_c > 0))}$ · ishlatildi: ${usd(-sum(l, (x) => x.kind === "redeem"))}$`);
+  }
+  // Everything else an admin types here works like in the private chat: admin commands, replies to customers, amounts.
+  const s = await session(m.from.id);
+  if (text.startsWith("/") || s.step || m.photo || m.document) return onTesterMessage(m, t);
 }
 
 async function customer(from: any): Promise<{ row: any; isNew: boolean }> {
@@ -223,7 +296,7 @@ async function activeOrder(productId: number) {
   return (await db.from("orders").select("id,user_id").eq("product_id", productId).in("state", ACTIVE).maybeSingle()).data;
 }
 function mainKb(isAdmin: boolean) {
-  const rows: any[] = [[{ text: "💻 Katalog" }, { text: "🔎 Byudjet bo'yicha" }], [{ text: "📦 Buyurtmalarim" }, { text: "🎁 Do'stni taklif qilish" }], [{ text: "💰 Keshbek" }, { text: "💬 Admin bilan bog'lanish" }]];
+  const rows: any[] = [[{ text: "💻 Katalog" }, { text: "📦 Buyurtmalarim" }], [{ text: "💰 Keshbek" }, { text: "💬 Admin bilan bog'lanish" }]];
   if (isAdmin) rows.push([{ text: "🛠 Admin panel" }]);
   return { keyboard: rows, resize_keyboard: true, is_persistent: true };
 }
@@ -231,6 +304,13 @@ function mainKb(isAdmin: boolean) {
 async function appRow(label = "💻 Katalogni ochish (ilova)", hash = "") { const app = await appUrl(); return app ? [[{ text: label, web_app: { url: app + hash }, style: "primary" }]] : []; }
 
 async function showCatalog(chat: number, list?: P[], title = "💻 Hozir sotuvda") {
+  if (!list) {
+    const app = await appUrl(), all = await products();
+    if (app) {
+      const n = all.filter((p) => p.category === "laptop").length;
+      return send(chat, n ? `Hozir sotuvda <b>${n} ta noutbuk</b>. Rasmlar, narxlar va buyurtma — ilovada 👇` : "Hozir sotuvda noutbuk yo'q — yangilari tez orada. Ilovada kuzatib boring 👇", { reply_markup: { inline_keyboard: [[{ text: "💻 Noutbuklarni ko'rish", web_app: { url: app }, style: "primary" }], [{ text: "💬 Adminga yozish", url: "https://t.me/noutgo" }]] } });
+    }
+  }
   const items = list ?? await products();
   const laptops = items.filter((p) => p.category === "laptop"), acc = items.filter((p) => p.category !== "laptop");
   if (!items.length) return send(chat, "Bu oraliqda hozir noutbuk yo'q. Yangi kelganda xabar beraylikmi?", { reply_markup: { inline_keyboard: [[{ text: "🔔 Ha, xabar bering", callback_data: "notify" }], [{ text: "💻 Butun katalog", callback_data: "cat" }]] } });
@@ -745,12 +825,10 @@ async function onTesterMessage(m: any, t: Tester) {
     }
     if (arg.startsWith("ref_")) await applyReferral(from, arg.slice(4), isNew);
     if (isNew) await send(chat, `🎁 <b>Sizga 7$ bonus berildi!</b> Birinchi noutbuk xaridingizda ishlatasiz (${await num("cb_welcome_days", 90)} kun amal qiladi).`);
-    await sticker(chat, "👋");
-    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\n\n<b>noutgo</b> — tekshirilgan premium b/u noutbuklar.\n✅ Original zaryadka  ·  🛡 2 hafta kafolat\n🚚 BTS — butun O'zbekiston  ·  🏠 Toshkentda olib ketish${(await live()) ? "" : "\n\n<i>🧪 Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
+    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\nnoutgo — tekshirilgan b/u noutbuklar. Original zaryadka · 2 hafta kafolat · butun O'zbekiston bo'ylab.${(await live()) ? "" : "\n\n<i>Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
     const sku = arg.split("_")[0].toUpperCase();
-    if (arg === "catalog") return showCatalog(chat);
-    if (sku && !arg.startsWith("ref_") && (await bySku(sku))) return showCard(chat, from.id, sku);
-    return send(chat, "Nimadan boshlaymiz?", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalogni ochish", callback_data: "cat", style: "success" }], ...(await appRow()), [{ text: "🔎 Byudjet bo'yicha", callback_data: "budget" }, { text: "🎁 Taklif dasturi", callback_data: "ref" }]] } });
+    if (sku && arg !== "catalog" && !arg.startsWith("ref_") && (await bySku(sku))) return showCard(chat, from.id, sku);
+    return showCatalog(chat);
   }
   if (t.role === "admin" && cmd.startsWith("/") && (await adminCommand(chat, cmd, arg))) return;
   if (cmd === "/katalog") return showCatalog(chat);
@@ -1037,7 +1115,8 @@ Deno.serve(async (req) => {
   }
   if (req.headers.get("x-telegram-bot-api-secret-token") !== (await sha("hub:" + BOT))) return new Response("forbidden", { status: 403 });
   const u = await req.json();
-  const task = (async () => {
+  const src = u.message ?? u.callback_query?.message;
+  const task = ctx.run({ chat: src?.chat?.id, thread: src?.is_topic_message ? src.message_thread_id : undefined }, async () => {
     try {
       if (u.business_message || u.business_connection) {
         const bm = u.business_message;
@@ -1058,6 +1137,13 @@ Deno.serve(async (req) => {
           if (LEGACY.includes(cmd) || ((m.location || m.venue) && t.role === "admin") || text === "/start location") return forward(u);
           return onTesterMessage(m, t);
         }
+        if (type === "supergroup" && m.chat.id !== GROUP) {
+          const t = await tester(m.from);
+          if (t?.role !== "admin") return;
+          const g = await adminGroup((k) => setting(k));
+          if (g?.id === m.chat.id || (m.text ?? "").startsWith("/bind")) return groupCommand(m, t);
+          return;
+        }
         if (type === "group" || type === "supergroup") {
           if (m.chat.id === GROUP && !m.is_automatic_forward && m.from?.id !== ADMIN && !m.sender_chat) {
             await log("group", "comment", m.from?.id, null, { len: (m.text ?? "").length });
@@ -1076,7 +1162,7 @@ Deno.serve(async (req) => {
       if (u.chat_member) return onChatMember(u.chat_member);
       if (u.message_reaction_count) return onReactionCount(u.message_reaction_count);
     } catch (e) { console.error("hub error", e); }
-  })();
+  });
   // @ts-ignore EdgeRuntime is provided by Supabase
   EdgeRuntime.waitUntil(task);
   return new Response("ok");
