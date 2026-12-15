@@ -427,6 +427,14 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
   const r = parseAnswer(await askClaude(chatId));
 
   if ((await latestUserMsgId(chatId)) !== myId || (await chatPaused(chatId))) return; // newer message or owner took over
+  // "The admin will write" only when we really hand off, and not again if one of our last replies already said it.
+  const ADMIN_LINE = /^.*(admin yozadi|админ ёзади|администратор[^\n]*напишет).*$\n?/gim;
+  if (ADMIN_LINE.test(r.answer)) {
+    const { data: recent } = await db.from("bot_messages").select("content").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(3);
+    ADMIN_LINE.lastIndex = 0;
+    const said = (recent ?? []).some((x: any) => new RegExp(ADMIN_LINE.source, "im").test(x.content));
+    if (!r.handoff || said) r.answer = r.answer.replace(ADMIN_LINE, "").trim();
+  }
   if (r.answer && r.answer !== "NO_REPLY") {
     await tg("sendMessage", { chat_id: chatId, text: `${r.answer}\n\n${await tagFor(chatId, r.lang)}`, ...via });
     await db.from("bot_messages").insert({ chat_id: chatId, role: "assistant", content: r.answer });
