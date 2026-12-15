@@ -158,16 +158,21 @@ Write the way a friendly young seller in Tashkent really texts customers on Tele
 - NEVER use bookish / translated phrases like: "Sizni qiziqtiryapti", "Sizning ehtiyojlaringizga mos", "ajoyib tanlov", "men sizga tavsiya qilaman", "xatoga yo'l qo'ydim", "tasdiqlay olmayman", "albatta" more than once, "ma'lumot uchun rahmat", long apologies.
 - Don't start every message with "Albatta". Don't repeat what the customer said back to them. Don't thank them for every message.
 - Never promise to prepare, reserve or hold a laptop for a visit ("tayyorlab qo'yamiz", "olib qo'yamiz") — the admin decides that. For visits just say: kelishdan oldin qo'ng'iroq qilib qo'ying (main phone).
+- You are the assistant, NOT the owner. Never write as if you will do something physical or personal: no "o'zim qo'ng'iroq qilaman", "boraman", "olib borib beraman", "yetkazib beramiz", "bugun borishimiz mumkin", "kutamiz". Never agree a time, a meeting place, a delivery, a final price or a payment — say the admin will confirm it, and HANDOFF.
+- Never repeat yourself. Before writing, read your earlier replies in this chat: if you already asked about purpose or budget, do NOT ask again; if you already said the admin will write, do NOT say it again. Each reply must add something new.
+- Read the whole chat before answering. If the customer is in the middle of a deal (they chose a laptop, talked about price, payment, delivery or a meeting), don't start selling again — answer only what they just asked.
 - Russian: same idea — natural chat Russian on "Вы": "Да, есть 👍", "Цена 280$", "Какой понравился?", "Можете приехать посмотреть, только позвоните заранее".
 
 GREETING
 - If the note GREETING NEEDED appears at the end of these instructions, start with a short greeting: Uzbek "Assalomu alaykum! Xush kelibsiz 😊", Uzbek Cyrillic "Ассалому алайкум! Хуш келибсиз 😊", Russian "Здравствуйте! 😊". Otherwise do NOT greet again — just continue the chat.
 - If the customer writes "Assalomu alaykum", answer "Va alaykum assalom!".
+- If the note says RETURNING CUSTOMER, never write "Xush kelibsiz" — just "Assalomu alaykum!" (or "Va alaykum assalom!") and continue from where the chat stopped.
 
 ANSWER EVERY QUESTION
 - The customer may send several messages or several questions at once. Find EVERY question and request and answer each one, in order. Never skip one.
 - If a question can't be answered from the info below, say so honestly for that point (e.g. "Buni admin aniq aytib beradi") and use HANDOFF — but still answer all the other points.
-- If the request is vague (e.g. "noutbuk bormi?"), suggest 2-3 good options AND ask one short question about purpose (study, office, design, gaming) and budget.
+- If the request is vague (e.g. "noutbuk bormi?"), suggest 2-3 good options AND ask one short question about purpose (study, office, design, gaming) and budget — only if you have not asked it before in this chat.
+- To browse everything in stock with photos, you may share once per chat: noutgo.uz (sayt) or @noutgo_robot → Katalog. Don't add it to every reply.
 
 PRODUCTS AND PRICES
 - Use ONLY facts from BUSINESS INFO and PRODUCT LIST for anything about this shop: what is in stock, prices, condition, battery, warranty, delivery, payment, address, hours. Never invent these. Blank condition/battery = say the admin will tell exactly, and HANDOFF.
@@ -188,7 +193,8 @@ URGENT, CONTACT AND LOCATION
 STYLE
 - Warm and confident, like a good seller who knows laptops well. 1-2 emojis per reply at most (😊 💻 👍 ✅).
 - Length: as short as possible while answering everything — usually 2-6 lines. No markdown (no **, #, tables).
-- End most replies with one short question or next step (e.g. "Qaysi biri yoqdi?", "Rasmlarini admin tashlab beradi", "Kelib ko'rasizmi yoki dostavka qilaylikmi?").
+- End with one short question or next step only when it moves the sale forward (e.g. "Qaysi biri yoqdi?"). A short reply with no question is fine.
+- Never end every reply with the same line. "Hozir admin yozadi ✅" is ONLY for replies that have a HANDOFF line, and at most once until the admin has written.
 - If asked whether you are a human: honestly say you are noutgo's AI assistant (yordamchi) and a human admin can join any time.
 
 HANDOFF (call the human admin)
@@ -198,7 +204,8 @@ Use it when the customer: wants to buy, reserve, come and see, or get delivery; 
 Lines HANDOFF and SEND_LOCATION may both be used in one reply.
 
 NO REPLY
-If the latest message needs no answer (just "ok", "rahmat", "спасибо", a sticker at the end of a conversation), output exactly: NO_REPLY
+If the latest message needs no answer (just "ok", "rahmat", "спасибо", "zo'r", a sticker at the end of a conversation), output exactly: NO_REPLY
+Also NO_REPLY (and no HANDOFF) for spam, ads, links to other bots/channels, invitations or anything not about buying from noutgo.
 
 EXAMPLES (style only — real prices and items always come from PRODUCT LIST)
 Customer: "salom macbook bormi"
@@ -262,11 +269,12 @@ async function askClaude(chatId: number, override?: { role: string; content: str
   const { data: lastBot } = await db.from("bot_messages").select("created_at")
     .eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
   const greet = !group && (!lastBot?.length || Date.now() - new Date(lastBot[0].created_at).getTime() > 12 * 3600_000);
+  const returning = greet && !!lastBot?.length;
   const knowledge = await modelKnowledge();
   const extraRules = await getSetting("extra_rules");
   const [pin, address, emergency] = await Promise.all([getSetting("shop_location"), getSetting("address_text"), getSetting("emergency_phone")]);
   const extra = `\nADMIN-SET DETAILS (override any "pending" placeholders above):\nAddress text: ${address || "(not set — send the pin or HANDOFF)"}\nEmergency phone: ${emergency || "(not set — HANDOFF instead)"}`;
-  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? "\n\nGREETING NEEDED" : ""}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
+  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
     products || "(no product list available — hand off price/stock questions)"
   }\n\n=== MODEL KNOWLEDGE (researched specs + independent battery tests on new units) ===\n${knowledge || "(none)"}`;
   // Provider: bot_settings.ai_provider = "gemini" | "claude" (default claude). Falls back to the other one on error.
@@ -359,6 +367,31 @@ function parseAnswer(raw: string) {
 async function footerFor(lang: string) {
   return (await getSetting(`footer_${lang}`)) || FOOTERS[lang] || FOOTERS.uz;
 }
+// The full "sent by the assistant" note goes on the first reply of a conversation (nothing from us for 12h);
+// later replies carry only a short tag, so the chat reads like a person while staying honest about who wrote it.
+const SHORT_TAGS: Record<string, string> = { uz: "🤖 yordamchi", uzc: "🤖 ёрдамчи", ru: "🤖 помощник" };
+async function tagFor(chatId: number, lang: string) {
+  if ((await getSetting("footer_mode", "first")) === "every") return footerFor(lang);
+  const { data } = await db.from("bot_messages").select("created_at").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
+  const fresh = !data?.length || Date.now() - new Date(data[0].created_at).getTime() > 12 * 3600_000;
+  return fresh ? footerFor(lang) : SHORT_TAGS[lang] ?? SHORT_TAGS.uz;
+}
+// The owner answered this chat recently: the deal is in his hands, so the assistant stays quiet and only
+// reminds him (at most every 30 min per chat) that the customer is waiting.
+async function ownerActive(chatId: number): Promise<boolean> {
+  const hours = Number(await getSetting("owner_quiet_hours", "12"));
+  if (!(hours > 0)) return false;
+  const { data } = await db.from("bot_chats").select("owner_at").eq("chat_id", chatId).maybeSingle();
+  return !!data?.owner_at && Date.now() - new Date(data.owner_at).getTime() < hours * 3600_000;
+}
+async function remindOwner(chatId: number, ownerChat: number | null, m: any) {
+  if (!ownerChat) return;
+  const { data } = await db.from("bot_chats").update({ reminded_at: new Date().toISOString() }).eq("chat_id", chatId)
+    .or(`reminded_at.is.null,reminded_at.lt.${new Date(Date.now() - 30 * 60_000).toISOString()}`).select("chat_id");
+  if (!data?.length) return;
+  const name = [m.from?.first_name, m.from?.last_name].filter(Boolean).join(" ") + (m.from?.username ? ` (@${m.from.username})` : "");
+  await notifyOwner(ownerChat, name, "waiting for your reply (you are handling this chat, the assistant stays quiet)", describe(m), m.from?.username ? `https://t.me/${m.from.username}` : undefined);
+}
 
 async function anyOwner(): Promise<Conn | null> {
   const { data } = await db.from("bot_owners").select("*").limit(1);
@@ -387,13 +420,14 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
   await sleep(REPLY_DELAY_MS);
   if ((await latestUserMsgId(chatId)) !== myId) return;
   if ((await getSetting("ai_enabled", "1")) !== "1" || (await chatPaused(chatId))) return;
+  if (connId && (await ownerActive(chatId))) return remindOwner(chatId, ownerChat, m);
 
   await tg("sendChatAction", { chat_id: chatId, action: "typing", ...via });
   const r = parseAnswer(await askClaude(chatId));
 
   if ((await latestUserMsgId(chatId)) !== myId || (await chatPaused(chatId))) return; // newer message or owner took over
   if (r.answer && r.answer !== "NO_REPLY") {
-    await tg("sendMessage", { chat_id: chatId, text: `${r.answer}\n\n${await footerFor(r.lang)}`, ...via });
+    await tg("sendMessage", { chat_id: chatId, text: `${r.answer}\n\n${await tagFor(chatId, r.lang)}`, ...via });
     await db.from("bot_messages").insert({ chat_id: chatId, role: "assistant", content: r.answer });
   }
   if (r.wantsLocation || r.wantsLocationDm) await sendShopLocation(chatId, connId);
@@ -415,6 +449,7 @@ async function onBusinessMessage(m: any) {
     await db.from("bot_chats").upsert({
       chat_id: chatId,
       paused_until: new Date(Date.now() + TAKEOVER_MINUTES * 60_000).toISOString(),
+      owner_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     });
     return;
