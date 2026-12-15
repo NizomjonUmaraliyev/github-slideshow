@@ -725,6 +725,8 @@ async function adminTrackPhoto(m: any): Promise<boolean> {
 // started the login (and only it) then receives a session. Phone codes are sent by web-auth; their ❌ button lands here too.
 async function webLoginAsk(chat: number, code: string) {
   const { data: w } = await db.from("web_logins").select("id,status,expires_at,ua,place").eq("link_hash", await sha256hex(code)).eq("kind", "tg").maybeSingle();
+  // Already approved and still valid: the browser just hasn't picked it up yet (e.g. the QR was scanned and the button not tapped).
+  if (w && w.status === "approved" && Date.parse(w.expires_at) > Date.now()) return send(chat, "✅ Kirish allaqachon tasdiqlangan.\nBrauzerga qayting — sahifa bir necha soniyada ochiladi.");
   if (!w || w.status !== "pending" || Date.parse(w.expires_at) < Date.now()) return send(chat, "⌛ Bu kirish havolasi eskirgan yoki ishlatilgan.\nnoutgo.uz saytida «Telegram orqali kirish» tugmasini qayta bosing.");
   const ua = String(w.ua ?? "");
   const dev = (/Edg\//.test(ua) ? "Edge" : /OPR\/|Opera/.test(ua) ? "Opera" : /YaBrowser/.test(ua) ? "Yandex" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "Brauzer") +
@@ -743,7 +745,7 @@ async function webLoginDecide(chat: number, mid: number | undefined, from: any, 
   }
   const { data } = await db.from("web_logins").update({ status: "approved", user_id: from.id, decided_at: now }).eq("id", id).eq("kind", "tg").eq("status", "pending").gt("expires_at", now).select("id");
   if (!data?.length) return edit("⌛ Bu kirish so'rovi eskirgan. Saytda qayta urinib ko'ring.");
-  await edit("✅ <b>Kirish tasdiqlandi.</b> Brauzerga qayting — sahifa o'zi ochiladi.");
+  await edit("✅ <b>Kirish tasdiqlandi.</b> Brauzerga qayting — sahifa o'zi ochiladi.\nOchilmasa, saytdagi «Telegram orqali kirish» tugmasini bir marta bosing.");
   const { data: c } = await db.from("customers").select("phone_verified").eq("user_id", from.id).maybeSingle();
   if (!c?.phone_verified) await send(chat, "📱 Keyingi safar saytga <b>telefon raqam</b> bilan ham kirishingiz uchun raqamingizni ulang (bir marta):", { reply_markup: { keyboard: [[{ text: "📱 Raqamni ulash", request_contact: true }], [{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } });
 }
