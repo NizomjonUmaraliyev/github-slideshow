@@ -41,6 +41,16 @@ const ROUTED = new Set(["sendMessage", "sendPhoto", "sendDocument", "copyMessage
 // the control group stay in the topic the command came from.
 export async function route(method: string, body: Record<string, unknown>, get: (k: string) => Promise<string>) {
   if (!ROUTED.has(method)) return body;
+  const out = await target(method, body, get);
+  // Telegram allows message effects only in private chats; a group rejects the whole message.
+  if (Number(out.chat_id) < 0 && "message_effect_id" in out) {
+    const { message_effect_id: _, ...rest } = out;
+    return rest;
+  }
+  return out;
+}
+
+async function target(method: string, body: Record<string, unknown>, get: (k: string) => Promise<string>) {
   const c = ctx.getStore();
   if (Number(body.chat_id) === ADMIN && c?.chat !== ADMIN) {
     const g = await adminGroup(get);
