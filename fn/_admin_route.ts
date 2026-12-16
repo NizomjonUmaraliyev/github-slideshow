@@ -4,7 +4,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export const ADMIN = 7420108945;
-export type Ctx = { chat?: number; thread?: number };
+// dry: when set (self-test simulation), Bot API calls are recorded here instead of being sent.
+export type Ctx = { chat?: number; thread?: number; dry?: { method: string; body: unknown }[] };
 export const ctx = new AsyncLocalStorage<Ctx>();
 
 export const TOPICS: [key: string, name: string, color: number][] = [

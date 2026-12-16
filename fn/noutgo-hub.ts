@@ -34,6 +34,8 @@ async function sha(s: string) {
 }
 async function tg(method: string, body: Record<string, unknown>) {
   body = await route(method, body, (k) => setting(k));
+  const dry = ctx.getStore()?.dry;
+  if (dry) { dry.push({ method, body }); return { ok: true, result: { message_id: 900000 + dry.length, message_thread_id: 7, chat: { id: body.chat_id } } }; }
   const r = await fetch(`https://api.telegram.org/bot${BOT}/${method}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();
   if (!j.ok) console.error("tg", method, j.description);
@@ -50,6 +52,7 @@ async function log(source: string, kind: string, user_id?: number | null, produc
   await db.from("events").insert({ source, kind, user_id: user_id ?? null, product_id: product_id ?? null, data: data ?? null });
 }
 async function forward(update: unknown) {
+  const dry = ctx.getStore()?.dry; if (dry) { dry.push({ method: "forward→old bot", body: {} }); return; }
   const r = await fetch(OLD_URL, { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": await sha("noutgo:" + BOT) }, body: JSON.stringify(update) });
   if (!r.ok) console.error("forward failed", r.status);
 }
@@ -176,6 +179,7 @@ Xabarlar mavzularga tushadi: ${TOPICS.map(([, n]) => n).join(" · ")}.
 /stats · /orders · /admin — avvalgidek
 /help — shu ro'yxat`;
 async function fnCall(name: string, body: Record<string, unknown>) {
+  const dry = ctx.getStore()?.dry; if (dry) { dry.push({ method: "fn:" + name, body }); return { ok: true }; }
   const r = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/${name}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ t: await setting("selftest_token"), ...body }) });
   return r.json().catch(() => ({ ok: r.ok }));
 }
@@ -1115,10 +1119,25 @@ Deno.serve(async (req) => {
     }
     return new Response("ok");
   }
+  // Self-test: POST ?t=<selftest token>&sim=1 with an update → the bot runs it for real against the DB but returns
+  // the Bot API calls it would have made instead of sending them.
+  if (url.searchParams.get("sim")) {
+    const tok = url.searchParams.get("t");
+    if (!tok || tok !== (await setting("selftest_token"))) return new Response("forbidden", { status: 403 });
+    const calls: { method: string; body: unknown }[] = [];
+    await runUpdate(await req.json(), calls);
+    return Response.json(calls);
+  }
   if (req.headers.get("x-telegram-bot-api-secret-token") !== (await sha("hub:" + BOT))) return new Response("forbidden", { status: 403 });
-  const u = await req.json();
+  const task = runUpdate(await req.json());
+  // @ts-ignore EdgeRuntime is provided by Supabase
+  EdgeRuntime.waitUntil(task);
+  return new Response("ok");
+});
+
+function runUpdate(u: any, dry?: { method: string; body: unknown }[]) {
   const src = u.message ?? u.callback_query?.message;
-  const task = ctx.run({ chat: src?.chat?.id, thread: src?.is_topic_message ? src.message_thread_id : undefined }, async () => {
+  return ctx.run({ chat: src?.chat?.id, thread: src?.is_topic_message ? src.message_thread_id : undefined, dry }, async () => {
     try {
       if (u.business_message || u.business_connection) {
         const bm = u.business_message;
@@ -1163,9 +1182,6 @@ Deno.serve(async (req) => {
       if (u.channel_post) return onChannelPost(u.channel_post);
       if (u.chat_member) return onChatMember(u.chat_member);
       if (u.message_reaction_count) return onReactionCount(u.message_reaction_count);
-    } catch (e) { console.error("hub error", e); }
+    } catch (e) { console.error("hub error", e); dry?.push({ method: "ERROR", body: String((e as Error)?.stack ?? e) }); }
   });
-  // @ts-ignore EdgeRuntime is provided by Supabase
-  EdgeRuntime.waitUntil(task);
-  return new Response("ok");
-});
+}

@@ -12,27 +12,16 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, key, { auth: { persistSes
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const CH = -1002274386795;
 const PHONE = "+998 20 036 20 03";
+const SLOGAN = "tekshirilgan b/u noutbuklar — original zaryadlovchisi bilan";
 const tg = async (m: string, b: unknown) => (await fetch(`https://api.telegram.org/bot${BOT}/${m}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) })).json();
 const setting = async (k: string) => (await db.from("bot_settings").select("value").eq("key", k).maybeSingle()).data?.value ?? "";
 // Channel posts can't carry web_app buttons, so the button deep-links to /start catalog; the bot answers with the shop app.
 async function kb() {
-  const rows: any[] = [[{ text: "Noutbuklarni ko'rish", url: "https://t.me/noutgo_robot?start=catalog" }]];
-  const articles = await setting("articles_url");
-  if (articles) rows.push([{ text: "Maqolalar", url: articles }, { text: "Adminga yozish", url: "https://t.me/noutgo" }]);
-  else rows.push([{ text: "Adminga yozish", url: "https://t.me/noutgo" }]);
-  return { inline_keyboard: rows };
+  return { inline_keyboard: [[{ text: "Noutbuklarni ko'rish", url: "https://t.me/noutgo_robot?start=catalog" }], [{ text: "Adminga yozish", url: "https://t.me/noutgo" }, { text: "noutgo.uz", url: "https://noutgo.uz" }]] };
 }
 const stale = (id: number) => `<p>Bu ro'yxat eskirgan. <b><a href="https://t.me/noutgo_uz/${id}">Hozir sotuvdagi noutbuklar →</a></b></p>`;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// Colour mark from the free-text colour field.
-const COLORS: [RegExp, string, string][] = [
-  [/silver|platinum|kumush/i, "⚪", "Silver / Platinum"],
-  [/gr[ae]y|kulrang|iron/i, "🔘", "Gray / Iron"],
-  [/blue|ko‘k|ko'k/i, "🔵", "Blue"],
-  [/black|qora/i, "⚫", "Black / qora"],
-];
-const colorOf = (c: string | null) => COLORS.find(([re]) => re.test(c ?? ""));
 const shortName = (p: any) => p.short_name || String(p.model).replace(/\s*\(.*?\)/g, "").split(/\s+—\s+/)[0].replace(/^(Microsoft|Apple)\s+/, "");
 const ssdSize = (s: string | null) => (s ?? "").match(/\d+\s*(TB|GB)/i)?.[0].replace(/\s/, "") ?? "";
 const priceText = (p: any) => p.category === "laptop" && p.price_usd ? `${p.price_usd}$` : String(p.price ?? "").replace(/\$(\d+)/g, "$1$");
@@ -43,21 +32,18 @@ async function autoHtml() {
   const link = (p: any, t: string) => p.channel_msg_id ? `<a href="https://t.me/noutgo_uz/${p.channel_msg_id}">${esc(t)}</a>` : esc(t);
   const laptops = items.filter((p) => p.category === "laptop").sort((a, b) => (a.price_usd ?? 9e9) - (b.price_usd ?? 9e9));
   const acc = items.filter((p) => p.category !== "laptop").sort((a, b) => (a.price_usd ?? 9e9) - (b.price_usd ?? 9e9) || (a.sort ?? 0) - (b.sort ?? 0));
-  const used = new Set<string>();
   const rowsL = laptops.map((p) => {
-    const c = colorOf(p.color); if (c) used.add(c[1]);
     const mem = [p.ram_gb ? `${p.ram_gb}` : "", ssdSize(p.ssd)].filter(Boolean).join(" / ");
-    return `<tr><td>${c ? c[1] + " " : ""}${link(p, shortName(p))}</td><td>${esc(mem)}</td><td><b>${esc(priceText(p))}</b></td></tr>`;
+    return `<tr><td>${link(p, shortName(p))}</td><td>${esc(mem)}</td><td><b>${esc(priceText(p))}</b></td></tr>`;
   }).join("");
   const rowsA = acc.map((p) => `<tr><td>${link(p, shortName(p))}</td><td><b>${esc(priceText(p))}</b></td></tr>`).join("");
-  const legend = COLORS.filter(([, d]) => used.has(d)).map(([, d, n]) => `${d} ${n}`).join(" · ");
   const date = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
   let h = `<h3>noutgo — hozir sotuvda</h3><p><i>${date} · nomni bossangiz, e’lon ochiladi</i></p>`;
   if (laptops.length) h += `<table bordered striped><tr><th>Noutbuk</th><th>RAM / SSD</th><th>Narx</th></tr>${rowsL}</table>`;
   else h += `<p>Hozir sotuvda noutbuk yo‘q — yangilari tez orada.</p>`;
-  if (legend) h += `<p>${legend}</p>`;
-  if (acc.length) h += `<h4>Aksessuarlar</h4><table bordered striped><tr><th>Mahsulot</th><th>Narx</th></tr>${rowsA}</table>`;
-  h += `<p>Har bir noutbuk tekshirilgan · 2 hafta kafolat · original zaryadka<br>BTS orqali butun O‘zbekiston · Toshkent, Yunusobod (oldindan qo‘ng‘iroq qiling)<br>To‘lov karta orqali · @noutgo · ${PHONE}</p>`;
+  // Accessories fold away (Bot API rich messages: <details> = RichBlockDetails, closed by default).
+  if (acc.length) h += `<details><summary><b>Aksessuarlar (${acc.length})</b></summary><table bordered striped><tr><th>Mahsulot</th><th>Narx</th></tr>${rowsA}</table></details>`;
+  h += `<p>📞 ${PHONE} · <a href="https://t.me/noutgo">@noutgo</a> · <a href="https://noutgo.uz">noutgo.uz</a><br><a href="https://t.me/noutgo_uz">@noutgo_uz</a> — ${SLOGAN}</p>`;
   return h;
 }
 
