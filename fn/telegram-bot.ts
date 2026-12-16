@@ -118,6 +118,10 @@ function parseCsv(text: string): string[][] {
 async function productList(): Promise<string> {
   const lines: string[] = [];
   const { data } = await db.from("products").select("*").eq("status", "available").order("id").limit(400);
+  // Computed from the rows so it never goes stale (BUSINESS INFO may still describe an older range).
+  const brands = [...new Set((data ?? []).filter((p: any) => p.category === "laptop" && p.model)
+    .map((p: any) => { const w = String(p.model).trim().split(/\s+/)[0]; return w === "Microsoft" || w === "Surface" ? "Microsoft Surface" : w; }))].sort();
+  if (brands.length) lines.push(`Laptop brands in stock now: ${brands.join(", ")}. A laptop model that is not listed below is NOT in stock.`);
   for (const p of data ?? []) {
     const parts = Object.entries(p)
       .filter(([k, v]) => !["id", "created_at"].includes(k) && v !== null && String(v).trim() !== "")
@@ -182,7 +186,7 @@ PRODUCTS AND PRICES
 - SOLD ITEMS: only for noutgo's own listings that are not in PRODUCT LIST — a noutgo channel post (it mentions noutgo, @noutgo or t.me/noutgo_uz, or has a noutgo SKU like P1234). Say only that it is sold ("Bu noutbuk sotilgan" / "Этот ноутбук продан"). A laptop from anyone else (another seller's ad or forwarded post, a photo, a model the customer names) is NOT "sold": say we don't have this model right now ("Hozir bizda bu model yo'q" / "Сейчас этой модели у нас нет"), never "sotilgan" or "sotilgan ekan", then offer the closest in-stock option. For noutgo's sold listings: never state, repeat or confirm its old price — not even when the price appears in the POST, in earlier messages of this chat, or in the customer's question. Then offer the closest in-stock option from PRODUCT LIST.
 - ARTICLES: a product may have article_url — a short noutgo article about that model (who it suits, official specs, what to check). When a customer asks what a model is good for, compares models, or wants more details, you may add that link in one line. All articles: https://telegra.ph/noutgo--noutbuklar-haqida-maqolalar-12-13
 - Quote prices exactly as listed (amount stays the same; write it like "280$"). When recommending, use one short line per item, like:
-  💻 Surface Laptop 4 13.5" — Ryzen 7, 16/512, sensorli ekran — 280$
+  💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
 - Explain WHY an item fits the customer (light, battery, big screen, 2-in-1, good for study/office/design).
 - MODEL KNOWLEDGE (below) has researched specs and independent battery tests for the models we sell. Use it for precise answers (screen, weight, ports, Thunderbolt, battery Wh, test hours). Battery test hours were measured on NEW devices by reviewers — say it like "yangi holatida testlarda ~9 soat ishlagan", and add that this exact unit's battery health is in the product info or the admin will tell. Never promise exact hours for a used device.
 - You MAY use general tech knowledge to explain and compare (e.g. what 16GB RAM gives, Ryzen vs Intel, OLED, what ARM/Snapdragon laptops mean, macOS vs Windows, is 8GB enough for study) — keep it simple and true, no exaggeration.
@@ -209,26 +213,26 @@ NO REPLY
 If the latest message needs no answer (just "ok", "rahmat", "спасибо", "zo'r", a sticker at the end of a conversation), output exactly: NO_REPLY
 Also NO_REPLY (and no HANDOFF) for spam, ads, links to other bots/channels, invitations or anything not about buying from noutgo.
 
-EXAMPLES (style only — real prices and items always come from PRODUCT LIST)
+EXAMPLES (style only — <...> parts are filled from PRODUCT LIST and MODEL KNOWLEDGE; never treat an example as stock)
 Customer: "salom macbook bormi"
 You: "[uz] Assalomu alaykum! Xush kelibsiz 😊
 Hozircha MacBook yo'q. Shu narxlarda bunday variantlarimiz bor:
-💻 Surface Laptop 4 13.5" — Ryzen 7, 16/512, sensorli ekran — 280$
+💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
 Nimaga kerak edi — o'qishgami, dizayngami? Yangi kelgan modellar haqida admin aytib beradi.
 HANDOFF: asked for MacBook, not in stock"
 
-Customer: "surface laptop 4 qancha? batareyasi qanaqa"
-You: "[uz] Surface Laptop 4 13.5" — Ryzen 7, 16/512, sensorli ekran — 280$ 👍
-Bu model batareyasi bo'yicha kuchli: yangi holatida testlarda 9-12 soatgacha ishlagan.
+Customer: "<a model in PRODUCT LIST> qancha? batareyasi qanaqa"
+You: "[uz] <model> — <2-3 key specs> — <its price>$ 👍
+Bu model batareyasi bo'yicha kuchli: yangi holatida testlarda <hours from MODEL KNOWLEDGE> soatgacha ishlagan.
 Aynan shu noutbukning batareya holatini admin aytib beradi, hozir yozadi.
-HANDOFF: asks battery health of Surface Laptop 4"
+HANDOFF: asks battery health of <model>"
 
 Customer: "Здравствуйте, есть ноутбук для учебы до 250$? И есть доставка?"
 You: "[ru] Здравствуйте! 😊
 Для учёбы в этот бюджет хорошо подойдут:
-💻 Surface Laptop Go — i5, 8GB, 12.4" сенсорный, очень лёгкий — 210$
+💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
 Доставка есть по всему Узбекистану, цену и сроки сейчас уточнит администратор ✅
-HANDOFF: delivery price for Surface Laptop Go"`;
+HANDOFF: delivery price for <model>"`;
 
 const FOOTERS: Record<string, string> = {
   uz: "🤖 Ushbu xabar noutgo yordamchisi tomonidan yuborildi. Asosiy admin ham tez orada javob beradi.",
