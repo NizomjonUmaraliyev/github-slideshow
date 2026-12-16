@@ -87,13 +87,8 @@ const react = (chat: number, message_id: number, emoji: string) => tg("setMessag
 const CUSTOMER_CMDS = [
   { command: "start", description: "Bosh menyu" },
   { command: "katalog", description: "Sotuvdagi noutbuklar" },
-  { command: "byudjet", description: "Narx oralig'i bo'yicha tanlash" },
-  { command: "solishtirish", description: "Ikki noutbukni solishtirish" },
-  { command: "dokon", description: "Katalog ilovasini ochish" },
-  { command: "buyurtmalar", description: "Buyurtmalarim va holati" },
-  { command: "taklif", description: "Do'stni taklif qilish — pul mukofoti" },
-  { command: "keshbek", description: "Keshbek balansim" },
-  { command: "savol", description: "Asosiy adminga savol yuborish" },
+  { command: "buyurtmalar", description: "Buyurtmalarim" },
+  { command: "keshbek", description: "Bonus balansim" },
   { command: "yordam", description: "Yordam va aloqa" },
 ];
 const ADMIN_CMDS = [
@@ -289,12 +284,12 @@ async function products(category?: string): Promise<P[]> {
 // Sold or reserved items: say so, never show their old price.
 const gone = (p: any) => ["sold", "reserved"].includes(p?.status);
 async function soldNote(chat: number, p: any) {
-  return send(chat, `${p.status === "sold" ? "✅ Bu mahsulot sotilgan." : "🔒 Bu mahsulot hozir band qilingan."}\nSotuvdagi boshqa noutbuklarni ko'ring 👇`, { reply_markup: { inline_keyboard: [...(await appRow()), [{ text: "💻 Katalog", callback_data: "cat" }]] } });
+  return send(chat, `${p.status === "sold" ? "✅ Bu mahsulot sotilgan." : "🔒 Bu mahsulot hozir band qilingan."}\nSotuvdagi boshqa noutbuklarni ko'ring 👇`, { reply_markup: { inline_keyboard: await appRow() } });
 }
 async function bySku(sku: string): Promise<P | null> { return (await db.from("products").select("*").eq("sku", sku).maybeSingle()).data; }
-// Colour mark from the free-text colour field: silver/platinum ⚪, space gray 🔘, black ⚫.
-const dot = (p: P) => { const c = String(p.color ?? ""); return /silver|platinum|kumush/i.test(c) ? "⚪" : /gr[ae]y|kulrang/i.test(c) ? "🔘" : /black|qora/i.test(c) ? "⚫" : ""; };
-const short = (p: P) => String(p.model).replace("Microsoft ", "").replace("Surface ", "").replace(/\s*\(.*?\)/g, "").replace(/ \d+GB\/\d+\w+/, "");
+// Owner (16 Dec): no colour marks in lists or buttons.
+const dot = (_p: P) => "";
+const short = (p: P) => (p as any).short_name || String(p.model).replace(/\s*\|.*$/, "").replace("Microsoft ", "").replace("Surface ", "").replace(/\s*\(.*?\)/g, "").replace(/ \d+GB\/\d+\w+/, "");
 const priceTxt = (p: P) => (p.price_usd ? `${p.price_usd}$` : esc(p.price));
 async function activeOrder(productId: number) {
   return (await db.from("orders").select("id,user_id").eq("product_id", productId).in("state", ACTIVE).maybeSingle()).data;
@@ -335,7 +330,7 @@ async function cardCaption(p: P, uid: number) {
     p.ram_gb ? `🧠 ${p.ram_gb}GB RAM · 🗃 ${esc(p.ssd)}` : null,
     p.screen ? `🖥 ${esc(p.screen)}` : null,
     p.gpu ? `🎮 ${esc(p.gpu)}` : null,
-    p.color ? `🎨 ${esc(p.color)} ${dot(p)}` : null,
+    p.color ? `🎨 ${esc(p.color)}` : null,
     p.battery_pct ? `🔋 Batareya: ${p.battery_pct}%${p.battery_hours ? " · " + esc(p.battery_hours) : ""}` : null,
     p.cond_score ? `✨ Holati: ${esc(p.cond_score)}` : null,
     p.defects ? `⚠️ ${esc(p.defects)}` : null,
@@ -849,7 +844,7 @@ async function onTesterMessage(m: any, t: Tester) {
   }
   if (cmd === "/dokon") { const row = await appRow("💻 Katalogni ochish"); return send(chat, row.length ? "💻 noutgo ilovasi — barcha noutbuklar, solishtirish va buyurtma.\n🌐 Sayt: noutgo.uz" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
   if (cmd === "/savol") { s.step = { t: "ask" }; await setSession(from.id, s); return send(chat, `✍️ <b>Savolingizni yozing</b> — matn, rasm yoki ovozli xabar.\nUni asosiy adminga yetkazaman.\n\n📞 Shoshilinch bo'lsa: ${PHONE}`, { reply_markup: { keyboard: [[{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } }); }
-  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/byudjet — narx bo'yicha tanlash\n/solishtirish — ikki modelni solishtirish\n/dokon — katalog ilovasi\n/buyurtmalar — buyurtmalarim va holati\n/taklif — do'stni taklif qilish, pul mukofoti\n/savol — asosiy adminga savol\n\n📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
+  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/buyurtmalar — buyurtmalarim\n/keshbek — bonus balansi\n\nSavol bo'lsa shu yerga yozing yoki: 📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
   if (text === "💻 Katalog") return showCatalog(chat);
   if (text === "🔎 Byudjet bo'yicha") return budget(chat);
   if (text === "📦 Buyurtmalarim") return myOrders(chat, from.id);
