@@ -1180,6 +1180,16 @@ function runUpdate(u: any, dry?: { method: string; body: unknown }[]) {
         }
         return forward(u);
       }
+      // Control group is owner-only: anyone else who joins (leaked invite link, added by someone) is removed at once.
+      if (u.chat_member) {
+        const cm = u.chat_member, g = await adminGroup((k) => setting(k)), who2 = cm.new_chat_member?.user;
+        if (g?.id === cm.chat.id && who2 && !who2.is_bot && who2.id !== ADMIN && ["member", "restricted", "administrator"].includes(cm.new_chat_member.status)) {
+          await tg("banChatMember", { chat_id: g.id, user_id: who2.id, revoke_messages: true });
+          await tg("unbanChatMember", { chat_id: g.id, user_id: who2.id, only_if_banned: true });
+          await log("bot", "control_group_intruder", who2.id, null, { name: who2.first_name, username: who2.username, by: cm.from?.id });
+          return tg("sendMessage", { chat_id: g.id, message_thread_id: g.topics.errors, parse_mode: "HTML", text: `⚠️ Xatolar: boshqaruv guruhiga begona kishi kirdi va chiqarib yuborildi — ${esc(who2.first_name ?? "")}${who2.username ? " @" + esc(who2.username) : ""} (ID ${who2.id}). Taklif havolasini yangilang: guruh sozlamalari → Taklif havolalari → bekor qilish.` });
+        }
+      }
       // The bot was added to / removed from a chat. Only the owner may add it anywhere; any other group or channel
       // it is put into is left at once, so strangers can't pull shop data or notifications into their chats.
       if (u.my_chat_member) {
