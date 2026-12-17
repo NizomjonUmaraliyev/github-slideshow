@@ -2,6 +2,7 @@
 // Answers customers in the owner's Telegram account using Claude.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { adminGroup } from "./_admin_route.ts";
 
 // ------------------------------------------------------------ settings
 const BOT_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
@@ -465,8 +466,11 @@ async function anyOwner(): Promise<Conn | null> {
 }
 
 async function notifyOwner(ownerChat: number, who: string, reason: string, last: string, url?: string) {
+  // Alerts go to the owner's control group (💬 Mijozlar topic) once it is bound; otherwise to his private chat.
+  const g = await adminGroup((k) => getSetting(k));
   await tg("sendMessage", {
-    chat_id: ownerChat,
+    chat_id: g ? g.id : ownerChat,
+    ...(g?.topics.chat ? { message_thread_id: g.topics.chat } : {}),
     text: `🔔 Customer needs you: ${who}\nReason: ${reason}\nLast message: ${last.slice(0, 500)}`,
     reply_markup: url ? { inline_keyboard: [[{ text: "Open", url }]] } : undefined,
   });

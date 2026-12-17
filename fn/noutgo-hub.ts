@@ -883,6 +883,7 @@ async function onCallback(q: any) {
   const [k, a, b, c] = d.split(":");
   await ack();
   const isAdmin = t.role === "admin";
+  if (q.message?.chat?.type && q.message.chat.type !== "private" && !isAdmin) return; // in groups only the owner can press bot buttons
   const clearKb = () => (mid ? tg("editMessageReplyMarkup", { chat_id: chat, message_id: mid, reply_markup: { inline_keyboard: [] } }) : null);
   if (k === "wl") return webLoginDecide(chat, mid, from, a === "ok", d.slice(6));
   switch (k) {
@@ -1109,7 +1110,7 @@ Deno.serve(async (req) => {
     const tok = url.searchParams.get("t");
     if (!tok || tok !== (await setting("selftest_token"))) return new Response("ok");
     if (url.searchParams.get("setup")) {
-      const r = await tg("setWebhook", { url: HUB_URL, secret_token: await sha("hub:" + BOT), allowed_updates: ["message", "business_message", "business_connection", "callback_query", "inline_query", "channel_post", "chat_member", "message_reaction_count"] });
+      const r = await tg("setWebhook", { url: HUB_URL, secret_token: await sha("hub:" + BOT), allowed_updates: ["message", "business_message", "business_connection", "callback_query", "inline_query", "channel_post", "chat_member", "my_chat_member", "message_reaction_count"] });
       // Public menu stays minimal while the shop is in test mode; testers get the full list.
       await tg("setMyCommands", { commands: (await live()) ? CUSTOMER_CMDS : [{ command: "start", description: "Boshlash" }] });
       const { data: ts } = await db.from("bot_testers").select("user_id,role").not("user_id", "is", null);
@@ -1132,6 +1133,24 @@ Deno.serve(async (req) => {
       return Response.json(r);
     }
     return new Response("ok");
+  }
+  // Owner ops (token-protected): a short whitelist of Bot API calls for maintenance — reading chat info and
+  // setting the control group's photo/description. POST ?t=<token>&ops=1 {method, body} ({photo_url} for setChatPhoto).
+  if (url.searchParams.get("ops")) {
+    const tok = url.searchParams.get("t");
+    if (!tok || tok !== (await setting("selftest_token"))) return new Response("forbidden", { status: 403 });
+    const { method, body = {} } = await req.json();
+    const READ = ["getMe", "getWebhookInfo", "getChat", "getChatAdministrators", "getChatMemberCount", "getChatMember", "getMyCommands", "getMyDefaultAdministratorRights"];
+    const g = await adminGroup((k) => setting(k));
+    const own = [g?.id, GROUP, CHANNEL].filter(Boolean);
+    if (READ.includes(method)) return Response.json(await tg(method, body));
+    if (["setChatDescription", "setChatTitle"].includes(method) && own.includes(Number(body.chat_id))) return Response.json(await tg(method, body));
+    if (method === "setChatPhoto" && Number(body.chat_id) === g?.id && /^https:\/\/raw\.githubusercontent\.com\/NizomjonUmaraliyev\//.test(body.photo_url ?? "")) {
+      const img = await (await fetch(body.photo_url)).blob();
+      const fd = new FormData(); fd.append("chat_id", String(g!.id)); fd.append("photo", img, "photo.png");
+      return Response.json(await (await fetch(`https://api.telegram.org/bot${BOT}/setChatPhoto`, { method: "POST", body: fd })).json());
+    }
+    return Response.json({ ok: false, description: "method not allowed" }, { status: 400 });
   }
   // Self-test: POST ?t=<selftest token>&sim=1 with an update → the bot runs it for real against the DB but returns
   // the Bot API calls it would have made instead of sending them.
@@ -1161,6 +1180,18 @@ function runUpdate(u: any, dry?: { method: string; body: unknown }[]) {
         }
         return forward(u);
       }
+      // The bot was added to / removed from a chat. Only the owner may add it anywhere; any other group or channel
+      // it is put into is left at once, so strangers can't pull shop data or notifications into their chats.
+      if (u.my_chat_member) {
+        const cm = u.my_chat_member, ch = cm.chat, st = cm.new_chat_member?.status;
+        const known = [GROUP, CHANNEL].includes(ch.id) || (await adminGroup((k) => setting(k)))?.id === ch.id;
+        await log("bot", "membership", cm.from?.id, null, { chat: ch.id, type: ch.type, title: ch.title, status: st, by_owner: cm.from?.id === ADMIN });
+        if (ch.type !== "private" && ["member", "administrator"].includes(st) && !known) {
+          if (cm.from?.id !== ADMIN) return tg("leaveChat", { chat_id: ch.id });
+          return send(ch.id, "👋 Salom! Bu guruhni noutgo boshqaruv guruhi qilish uchun: guruh sozlamalarida <b>Topics</b> ni yoqing, botni <b>admin</b> qiling, so'ng /bind yuboring.");
+        }
+        return;
+      }
       if (u.message) {
         const m = u.message, type = m.chat?.type;
         if (type === "private") {
@@ -1178,9 +1209,11 @@ function runUpdate(u: any, dry?: { method: string; body: unknown }[]) {
           if (t?.role !== "admin") return;
           const g = await adminGroup((k) => setting(k));
           if (g?.id === m.chat.id || (m.text ?? "").startsWith("/bind")) return groupCommand(m, t);
+          if ((m.text ?? "").startsWith("/") && (await allow(`unbound:${m.chat.id}`, 1, 600))) return send(m.chat.id, "Bu guruh boshqaruv guruhi emas. Shu guruhni ulash uchun /bind yuboring (oldingi guruh o'chadi).");
           return;
         }
         if (type === "group" || type === "supergroup") {
+          if (m.chat.id !== GROUP) return; // only the channel's discussion group is relayed
           if (m.chat.id === GROUP && !m.is_automatic_forward && m.from?.id !== ADMIN && !m.sender_chat) {
             await log("group", "comment", m.from?.id, null, { len: (m.text ?? "").length });
             if (!(await allow(`grp:${m.from?.id}`, 6, 60))) { console.warn("flood: group", m.from?.id); return; }
