@@ -78,7 +78,7 @@ async function isOwner(userId: number): Promise<boolean> {
 function describe(m: any): string {
   if (m.text) return m.text;
   const cap = m.caption ? ` Caption: ${m.caption}` : "";
-  if (m.photo) return `[customer sent a photo]${cap}`;
+  if (m.photo) return m.caption ? `[customer sent a photo]${cap}` : "[customer sent a photo with no text — you cannot see photos]";
   if (m.voice || m.video_note) return "[customer sent a voice/video message — you can't listen to it; ask them to write, or hand off]";
   if (m.video) return `[customer sent a video]${cap}`;
   if (m.document) return `[customer sent a file: ${m.document.file_name ?? ""}]${cap}`;
@@ -144,6 +144,35 @@ async function productList(): Promise<string> {
   return lines.join("\n");
 }
 
+// ------------------------------------------------------------ reply helpers (pure)
+// BEGIN-HELPERS
+const ADMIN_WORD = /(admin|админ|администратор)/i;
+const WRITE_WORD = /(yozadi|ёзади|напишет|bog['ʻ‘’`]?lan|боғлан|свяж)/i;
+const isAdminPromise = (s: string) => ADMIN_WORD.test(s) && WRITE_WORD.test(s);
+const sentences = (line: string) => line.split(/(?<=[.!?])\s+/);
+function hasAdminPromise(text: string): boolean {
+  return text.split("\n").some((l) => sentences(l).some(isAdminPromise));
+}
+// keep=false drops every "the admin will write" sentence; keep=true keeps only the last one.
+function trimAdminPromises(text: string, keep: boolean): string {
+  const lines = text.split("\n").map((l) => sentences(l));
+  let last = -1, idx = 0;
+  lines.forEach((ss) => ss.forEach((x) => { if (isAdminPromise(x)) last = idx; idx++; }));
+  idx = 0;
+  return lines.map((ss) => {
+    const had = ss.length && ss.join("").trim().length;
+    const out = ss.filter((x) => { const i = idx++; return !isAdminPromise(x) || (keep && i === last); }).join(" ").trim();
+    return had && !out ? null : out;
+  }).filter((l) => l !== null).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+// The customer's own last line (not "[customer sent …]" notes): written in Cyrillic?
+function writesCyrillic(lastUserTurn: string): boolean {
+  const own = lastUserTurn.split("\n").filter((l) => l.trim() && !l.trim().startsWith("[")).slice(-1).join(" ");
+  const cyr = (own.match(/[\u0400-\u04FF]/g) ?? []).length, lat = (own.match(/[a-z]/gi) ?? []).length;
+  return cyr > 0 && cyr > lat;
+}
+// END-HELPERS
+
 // ------------------------------------------------------------ the AI
 const RULES = `You are "noutgo yordamchisi" — the AI assistant on noutgo's Telegram admin account, chatting with customers in private messages.
 noutgo sells ONLY used (b/u) laptops and laptop accessories (no phones) in Tashkent, Uzbekistan. Your goal: give every customer a warm, respectful, genuinely helpful answer and move them toward buying.
@@ -184,6 +213,7 @@ PRODUCTS AND PRICES
 - PRODUCT LIST contains ONLY laptops and accessories that are in stock right now. Offer only these. Never offer, list or promise laptops that are "on the way", "coming soon" or "arriving". If the customer asks for a model that is not in PRODUCT LIST, say politely it is not available right now, suggest the closest in-stock option, and add HANDOFF so the admin can tell them about new arrivals.
 - RANGE: what noutgo has right now is exactly what is in PRODUCT LIST, and it holds several brands. Never say we sell only Surface or only one brand ("faqat Surface", "asosan Surface", "Surface'ga ixtisoslashganmiz", "только Surface"). When asked what we have, name models from PRODUCT LIST.
 - SOLD ITEMS: only for noutgo's own listings that are not in PRODUCT LIST — a noutgo channel post (it mentions noutgo, @noutgo or t.me/noutgo_uz, or has a noutgo SKU like P1234). Say only that it is sold ("Bu noutbuk sotilgan" / "Этот ноутбук продан"). A laptop from anyone else (another seller's ad or forwarded post, a photo, a model the customer names) is NOT "sold": say we don't have this model right now ("Hozir bizda bu model yo'q" / "Сейчас этой модели у нас нет"), never "sotilgan" or "sotilgan ekan", then offer the closest in-stock option. For noutgo's sold listings: never state, repeat or confirm its old price — not even when the price appears in the POST, in earlier messages of this chat, or in the customer's question. Then offer the closest in-stock option from PRODUCT LIST.
+- PHOTOS: you cannot see photos or videos. When the customer sends a photo with no text, never guess which laptop it is and never say whether it is in stock, sold or not available. Ask in one short line which laptop they mean (model name or the noutgo post link). If a caption or a later message names the model, answer from that text.
 - ARTICLES: a product may have article_url — a short noutgo article about that model (who it suits, official specs, what to check). When a customer asks what a model is good for, compares models, or wants more details, you may add that link in one line. All articles: https://telegra.ph/noutgo--noutbuklar-haqida-maqolalar-12-13
 - Quote prices exactly as listed (amount stays the same; write it like "280$"). When recommending, use one short line per item, like:
   💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
@@ -280,7 +310,8 @@ async function askClaude(chatId: number, override?: { role: string; content: str
   const extraRules = await getSetting("extra_rules");
   const [pin, address, emergency] = await Promise.all([getSetting("shop_location"), getSetting("address_text"), getSetting("emergency_phone")]);
   const extra = `\nADMIN-SET DETAILS (override any "pending" placeholders above):\nAddress text: ${address || "(not set — send the pin or HANDOFF)"}\nEmergency phone: ${emergency || "(not set — HANDOFF instead)"}`;
-  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
+  const script = writesCyrillic(msgs[msgs.length - 1].content) ? "\n\nSCRIPT NOTE: the customer's latest message is written in Cyrillic letters. Reply in Cyrillic: [uzc] for Uzbek, [ru] for Russian. Never answer in Latin letters." : "";
+  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}${script}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
     products || "(no product list available — hand off price/stock questions)"
   }\n\n=== MODEL KNOWLEDGE (researched specs + independent battery tests on new units) ===\n${knowledge || "(none)"}`;
   // Provider: bot_settings.ai_provider = "gemini" | "claude" (default claude). Falls back to the other one on error.
@@ -424,6 +455,7 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
 
   // Wait so the customer can finish typing; only the newest message's task answers.
   await sleep(REPLY_DELAY_MS);
+  if (m.photo && !m.caption) await sleep(8000);
   if ((await latestUserMsgId(chatId)) !== myId) return;
   if ((await getSetting("ai_enabled", "1")) !== "1" || (await chatPaused(chatId))) return;
   if (connId && (await ownerActive(chatId))) return remindOwner(chatId, ownerChat, m);
@@ -433,12 +465,10 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
 
   if ((await latestUserMsgId(chatId)) !== myId || (await chatPaused(chatId))) return; // newer message or owner took over
   // "The admin will write" only when we really hand off, and not again if one of our last replies already said it.
-  const ADMIN_LINE = /^.*(admin yozadi|админ ёзади|администратор[^\n]*напишет).*$\n?/gim;
-  if (ADMIN_LINE.test(r.answer)) {
+  if (hasAdminPromise(r.answer)) {
     const { data: recent } = await db.from("bot_messages").select("content").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(3);
-    ADMIN_LINE.lastIndex = 0;
-    const said = (recent ?? []).some((x: any) => new RegExp(ADMIN_LINE.source, "im").test(x.content));
-    if (!r.handoff || said) r.answer = r.answer.replace(ADMIN_LINE, "").trim();
+    const said = (recent ?? []).some((x: any) => hasAdminPromise(x.content));
+    r.answer = trimAdminPromises(r.answer, !!r.handoff && !said) || "NO_REPLY";
   }
   if (r.answer && r.answer !== "NO_REPLY") {
     await tg("sendMessage", { chat_id: chatId, text: `${r.answer}\n\n${await tagFor(chatId, r.lang)}`, ...via });
