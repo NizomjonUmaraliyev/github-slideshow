@@ -50,9 +50,11 @@ async function webUser(token: string) {
   const { data: c } = await db.from("customers").select("first_name,username,lang").eq("user_id", s.user_id).maybeSingle();
   return { id: s.user_id, first_name: c?.first_name ?? "", username: c?.username ?? undefined, language_code: c?.lang ?? undefined };
 }
+// ilike pattern that matches the username exactly (case-insensitive): "_" and "%" are literal, not wildcards.
+const likeExact = (u: string) => String(u).replace(/[\\%_]/g, (c) => "\\" + c);
 async function role(user: any) {
   let { data } = await db.from("bot_testers").select("id,role,user_id").eq("user_id", user.id).maybeSingle();
-  if (!data && user.username) { const r = await db.from("bot_testers").select("id,role,user_id").ilike("username", user.username).is("user_id", null).maybeSingle(); if (r.data) { await db.from("bot_testers").update({ user_id: user.id }).eq("id", r.data.id).is("user_id", null); data = r.data; } }
+  if (!data && user.username) { const r = await db.from("bot_testers").select("id,role,user_id").ilike("username", likeExact(user.username)).is("user_id", null).maybeSingle(); if (r.data) { await db.from("bot_testers").update({ user_id: user.id }).eq("id", r.data.id).is("user_id", null); data = r.data; } }
   if (!data) return (await setting("shop_live", "0")) === "1" ? "customer" : null; // live shop: everyone is a customer
   return data.role === "admin" && user.id !== ADMIN ? "tester" : data.role;
 }
@@ -415,6 +417,16 @@ Deno.serve(async (req) => {
     if (lg.data) { const logo = (await Image.decode(decode(lg.data.b64))).resize(120, 120).roundCorners(28); card.composite(logo, 52, 52); }
     refcardCache = { jpg: await card.encodeJPEG(88), at: Date.now() };
     return new Response(refcardCache.jpg, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400", ...CORS } });
+  }
+  if (a === "stock") { // public: which channel posts are on sale now (+ current price) and which are sold/reserved — for noutgo.uz
+    const [av, gone, rate] = await Promise.all([
+      db.from("products").select("channel_msg_id,price_usd").eq("status", "available").not("channel_msg_id", "is", null),
+      db.from("products").select("channel_msg_id").in("status", ["sold", "reserved"]).not("channel_msg_id", "is", null).order("id", { ascending: false }).limit(300),
+      num("usd_rate", 12000),
+    ]);
+    if (av.error || gone.error) return json({ error: "server" }, 500);
+    return new Response(JSON.stringify({ rate, items: (av.data ?? []).map((p: any) => ({ m: p.channel_msg_id, p: p.price_usd ?? null })), gone: (gone.data ?? []).map((p: any) => p.channel_msg_id) }),
+      { headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS } });
   }
   if (a === "offices") { // public BTS office list (no personal data)
     const { data } = await db.from("bts_offices").select("code,region,city,name,address,hours").order("region").order("city").order("code");

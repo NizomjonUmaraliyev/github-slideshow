@@ -104,12 +104,14 @@ const who = (c: any) => `${esc(c?.first_name ?? c?.name ?? "")}${c?.username ? "
 
 // ------------------------------------------------------------------ testers & customers
 type Tester = { user_id: number; role: "admin" | "tester" | "customer" };
+// ilike pattern that matches the username exactly (case-insensitive): "_" and "%" are literal, not wildcards.
+const likeExact = (u: string) => String(u).replace(/[\\%_]/g, (c) => "\\" + c);
 async function tester(from: any): Promise<Tester | null> {
   if (!from) return null;
   let { data } = await db.from("bot_testers").select("user_id,username,role").eq("user_id", from.id).maybeSingle();
   if (!data && from.username) {
     // Username only claims an invite that has no Telegram ID yet — a re-registered username can't take over an existing tester.
-    const r = await db.from("bot_testers").select("id,user_id,username,role").ilike("username", from.username).is("user_id", null).maybeSingle();
+    const r = await db.from("bot_testers").select("id,user_id,username,role").ilike("username", likeExact(from.username)).is("user_id", null).maybeSingle();
     if (r.data) { await db.from("bot_testers").update({ user_id: from.id }).eq("id", (r.data as any).id).is("user_id", null); data = { ...r.data, user_id: from.id } as any; }
   }
   // Once the shop is live (shop_live = 1) everyone is a customer; before that only listed testers get the shop.
