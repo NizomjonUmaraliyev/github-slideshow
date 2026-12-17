@@ -95,6 +95,8 @@ Deno.serve(async (req) => {
   if (!b.t || b.t !== data?.value) return new Response("no", { status: 403 });
   const rate = Number(b.rate) || await cbuRate();
   if (!(rate > 5000)) return Response.json({ error: "no CBU rate" }, { status: 502 });
+  const grp = (await db.from("bot_settings").select("value").eq("key", "admin_group").maybeSingle()).data?.value;
+  const READ_CHAT = grp ? JSON.parse(grp).id : ADMIN;
   const out: unknown[] = [];
   for (const it of b.items ?? []) {
     const id = Number(it.id);
@@ -107,9 +109,10 @@ Deno.serve(async (req) => {
       await sleep(1200);
       continue;
     }
-    const f = await tg("forwardMessage", { chat_id: ADMIN, from_chat_id: CHANNEL, message_id: id, disable_notification: true });
+    // Read the post by forwarding it silently to the owner's control group (or his chat if none) and deleting the copy.
+    const f = await tg("forwardMessage", { chat_id: READ_CHAT, from_chat_id: CHANNEL, message_id: id, disable_notification: true });
     if (!f.ok) { out.push({ id, error: "not found" }); continue; }
-    await tg("deleteMessage", { chat_id: ADMIN, message_id: f.result.message_id });
+    await tg("deleteMessage", { chat_id: READ_CHAT, message_id: f.result.message_id });
     const msg = f.result, isCap = msg.caption !== undefined, text: string = msg.text ?? msg.caption ?? "";
     let r;
     try { r = priceVersion(text, msg.entities ?? msg.caption_entities ?? [], it, rate); }

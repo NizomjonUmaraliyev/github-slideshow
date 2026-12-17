@@ -51,11 +51,14 @@ Deno.serve(async (req) => {
   const b = await req.json().catch(() => ({}));
   const { data } = await db.from("bot_settings").select("value").eq("key", "selftest_token").maybeSingle();
   if (!b.t || b.t !== data?.value) return new Response("no", { status: 403 });
+  const grp = (await db.from("bot_settings").select("value").eq("key", "admin_group").maybeSingle()).data?.value;
+  const READ_CHAT = grp ? JSON.parse(grp).id : ADMIN;
   const out: unknown[] = [];
   for (const id of (b.ids ?? []).map(Number)) {
-    const f = await tg("forwardMessage", { chat_id: ADMIN, from_chat_id: CHANNEL, message_id: id, disable_notification: true });
+    // Read the post by forwarding it silently to the owner's control group (or his chat if none) and deleting the copy.
+    const f = await tg("forwardMessage", { chat_id: READ_CHAT, from_chat_id: CHANNEL, message_id: id, disable_notification: true });
     if (!f.ok) { out.push({ id, error: "not found" }); continue; }
-    await tg("deleteMessage", { chat_id: ADMIN, message_id: f.result.message_id });
+    await tg("deleteMessage", { chat_id: READ_CHAT, message_id: f.result.message_id });
     const m = f.result, isCap = m.caption !== undefined, text: string = m.text ?? m.caption ?? "";
     const r = soldVersion(text, m.entities ?? m.caption_entities ?? []);
     if (r.text === text) { out.push({ id, skipped: "already sold, no price" }); continue; }
