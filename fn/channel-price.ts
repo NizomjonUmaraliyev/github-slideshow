@@ -1,5 +1,5 @@
 // Price drops on @noutgo_uz listing posts.
-// POST {t, items:[{id, old, new, sku?, name?, defect?}], dry?, rate?, reply?}
+// POST {t, items:[{id, old, new, sku?, name?, defect?, replace?}], dry?, rate?, reply?}
 //   - adds/updates a line above the price: "📉 Arzonladi: <s>old$</s> ❌ → new$ ✅"
 //     (kept off the "Narxi" line on purpose: noutgo.uz reads the first $ amount on that line)
 //   - "💵 Narxi:" line → "new$ (≈X,X mln so‘m)" at today's CBU rate (or `rate`)
@@ -37,6 +37,8 @@ const mln = (usd: number, rate: number) => (Math.round(usd * rate / 100000) / 10
 
 function priceVersion(text: string, ents: any[], it: any, rate: number) {
   let t = text, es = ents;
+  // 0) exact wording swaps for this post (it.replace: [[from, to], ...]) — used to keep long captions under 1024
+  for (const [from, to] of it.replace ?? []) { const i = t.indexOf(from); if (i >= 0) ({ text: t, ents: es } = splice(t, es, i, i + from.length, to)); }
   // 1) drop an earlier 📉 line (a second price drop replaces it)
   const prev = /^📉[^\n]*\n/m.exec(t);
   if (prev) ({ text: t, ents: es } = splice(t, es, prev.index, prev.index + prev[0].length, ""));
