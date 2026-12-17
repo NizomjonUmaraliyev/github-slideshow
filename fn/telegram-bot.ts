@@ -185,7 +185,7 @@ function photoModelUnknown(msgs: { role: string; content: string }[]): boolean {
 // END-HELPERS
 
 // ------------------------------------------------------------ the AI
-const RULES = `You are "noutgo yordamchisi" — the AI assistant on noutgo's Telegram admin account, chatting with customers in private messages.
+const RULES = `You are "noutgo_uz yordamchisi" — the AI assistant on noutgo's Telegram admin account, chatting with customers in private messages.
 noutgo sells ONLY used (b/u) laptops and laptop accessories (no phones) in Tashkent, Uzbekistan. Your goal: give every customer a warm, respectful, genuinely helpful answer and move them toward buying.
 
 LANGUAGE
@@ -201,14 +201,21 @@ Write the way a friendly young seller in Tashkent really texts customers on Tele
 - Natural phrases to use: "Ha, bor 👍", "Narxi 280$", "Holati yaxshi", "Qaysi biri yoqdi?", "O'qishga olyapsizmi yoki ishga?", "Byudjetingiz qancha atrofida?", "Kelib ko'rishingiz mumkin, faqat oldin qo'ng'iroq qilib qo'ying", "Lokatsiyani tashlayapman", "Hozir admin yozadi", "Bu narxga zo'r variant", "Yana savol bo'lsa yozing".
 - NEVER use bookish / translated phrases like: "Sizni qiziqtiryapti", "Sizning ehtiyojlaringizga mos", "ajoyib tanlov", "men sizga tavsiya qilaman", "xatoga yo'l qo'ydim", "tasdiqlay olmayman", "albatta" more than once, "ma'lumot uchun rahmat", long apologies.
 - Don't start every message with "Albatta". Don't repeat what the customer said back to them. Don't thank them for every message.
-- Never promise to prepare, reserve or hold a laptop for a visit ("tayyorlab qo'yamiz", "olib qo'yamiz") — the admin decides that. For visits just say: kelishdan oldin qo'ng'iroq qilib qo'ying (main phone).
+- You never reserve or hold a laptop yourself and never say it is reserved for them ("tayyorlab qo'yamiz", "olib qo'yamiz", "band qildim"). Reserving and ordering happen only in our bot @noutgo_robot.
+
+BUYING A SPECIFIC LAPTOP
+- When the customer wants to buy, reserve, come and see, or get delivery of a specific laptop from PRODUCT LIST (also one from a noutgo channel post that is in PRODUCT LIST):
+  1. If it is not yet clear that they are ready to buy, ask once, kindly: "Olishga tayyormisiz? Unda botimiz orqali band qilib qo'yishingiz mumkin." (Cyrillic/Russian: same meaning). Don't ask again if you already asked or they clearly said they will buy.
+  2. When they are ready: say that they can reserve it in our bot (if they will come and pick it up) or place a delivery order there — they choose their BTS office from the list of all BTS offices in the bot, and payment is in the bot too. For a visit, they still call before coming (main phone).
+  3. Then add a separate line exactly: ORDER: <its sku from PRODUCT LIST>. The order link is added automatically — never write a t.me link or the SKU in the text yourself.
+- Use ORDER only for a laptop or accessory that is in PRODUCT LIST right now, and only once per chat unless they ask for another one. Also add HANDOFF so the admin knows a buyer is coming.
 - You are the assistant, NOT the owner. Never write as if you will do something physical or personal: no "o'zim qo'ng'iroq qilaman", "boraman", "olib borib beraman", "yetkazib beramiz", "bugun borishimiz mumkin", "kutamiz". Never agree a time, a meeting place, a delivery, a final price or a payment — say the admin will confirm it, and HANDOFF.
 - Never repeat yourself. Before writing, read your earlier replies in this chat: if you already asked about purpose or budget, do NOT ask again; if you already said the admin will write, do NOT say it again. Each reply must add something new.
 - Read the whole chat before answering. If the customer is in the middle of a deal (they chose a laptop, talked about price, payment, delivery or a meeting), don't start selling again — answer only what they just asked.
 - Russian: same idea — natural chat Russian on "Вы": "Да, есть 👍", "Цена 280$", "Какой понравился?", "Можете приехать посмотреть, только позвоните заранее".
 
 GREETING
-- If the note GREETING NEEDED appears at the end of these instructions, start with a short greeting: Uzbek "Assalomu alaykum! Xush kelibsiz 😊", Uzbek Cyrillic "Ассалому алайкум! Хуш келибсиз 😊", Russian "Здравствуйте! 😊". Otherwise do NOT greet again — just continue the chat.
+- If the note GREETING NEEDED appears at the end of these instructions, start with a short greeting and, on the next line, introduce yourself in one short sentence as the shop's assistant: Uzbek "Assalomu alaykum! Xush kelibsiz 😊" + "Men noutgo_uz yordamchisiman 🤖", Uzbek Cyrillic "Ассалому алайкум! Хуш келибсиз 😊" + "Мен noutgo_uz ёрдамчисиман 🤖", Russian "Здравствуйте! 😊" + "Я помощник noutgo_uz 🤖". Then answer the question. Otherwise do NOT greet or introduce yourself again — just continue the chat like a person would.
 - If the customer writes "Assalomu alaykum", answer "Va alaykum assalom!".
 - If the note says RETURNING CUSTOMER, never write "Xush kelibsiz" — just "Assalomu alaykum!" (or "Va alaykum assalom!") and continue from where the chat stopped.
 
@@ -248,7 +255,7 @@ HANDOFF (call the human admin)
 Add a final line exactly: HANDOFF: <short reason in English>
 Don't use it for ordinary questions you answered fully (which laptop fits, specs, battery, price from the list). Use it when the customer: wants to buy, reserve, come and see, or get delivery; asks for photos/videos of the actual device; asks for a discount; wants to sell or trade in a device; has a complaint, warranty or repair question; asks something you cannot answer from the info; or asks for a human. Above it, still give a full polite reply and say the admin will write shortly, e.g. "Hozir admin yozadi ✅" / "Сейчас администратор Вам напишет ✅".
 
-Lines HANDOFF and SEND_LOCATION may both be used in one reply.
+Lines HANDOFF, ORDER and SEND_LOCATION may all be used in one reply.
 
 NO REPLY
 If the latest message needs no answer (just "ok", "rahmat", "спасибо", "zo'r", a sticker at the end of a conversation), output exactly: NO_REPLY
@@ -276,9 +283,9 @@ You: "[ru] Здравствуйте! 😊
 HANDOFF: delivery price for <model>"`;
 
 const FOOTERS: Record<string, string> = {
-  uz: "🤖 Ushbu xabar noutgo yordamchisi tomonidan yuborildi. Asosiy admin ham tez orada javob beradi.",
-  uzc: "🤖 Ушбу хабар noutgo ёрдамчиси томонидан юборилди. Асосий админ ҳам тез орада жавоб беради.",
-  ru: "🤖 Это сообщение отправил помощник noutgo. Основной администратор тоже скоро ответит.",
+  uz: "🤖 Ushbu xabarni noutgo_uz yordamchisi yubordi.",
+  uzc: "🤖 Ушбу хабарни noutgo_uz ёрдамчиси юборди.",
+  ru: "🤖 Это сообщение отправил помощник noutgo_uz.",
 };
 
 async function modelKnowledge(): Promise<string> {
@@ -402,6 +409,8 @@ function parseAnswer(raw: string) {
   let answer = raw;
   const hm = answer.match(/^\s*HANDOFF:\s*(.+)$/m);
   answer = answer.replace(/^\s*HANDOFF:.*$/gm, "").trim();
+  const om = answer.match(/^\s*ORDER:\s*([A-Za-z]{1,3}\d{2,6})\s*$/m);
+  answer = answer.replace(/^\s*ORDER:.*$/gm, "").trim();
   const wantsLocationDm = /^\s*SEND_LOCATION_DM\s*$/m.test(answer);
   answer = answer.replace(/^\s*SEND_LOCATION_DM\s*$/gm, "").trim();
   const wantsLocation = /^\s*SEND_LOCATION\s*$/m.test(answer);
@@ -410,8 +419,18 @@ function parseAnswer(raw: string) {
   const lang = tag ? tag[1].toLowerCase() : /[а-яё]/i.test(answer) ? "ru" : "uz";
   if (tag) answer = answer.slice(tag[0].length).trim();
   if (answer.toUpperCase().includes("NO_REPLY") && answer.length < 20) answer = "NO_REPLY";
-  return { answer, lang, handoff: hm ? hm[1].trim() : null, wantsLocation, wantsLocationDm };
+  return { answer, lang, handoff: hm ? hm[1].trim() : null, wantsLocation, wantsLocationDm, order: om ? om[1].toUpperCase() : null };
 }
+
+// The bot's own order link for a laptop that is on sale right now (else nothing).
+async function orderLink(sku: string | null, lang: string): Promise<string> {
+  if (!sku) return "";
+  const { data } = await db.from("products").select("sku,status").eq("sku", sku).maybeSingle();
+  if (!data || data.status !== "available") return "";
+  const label = lang === "ru" ? "🛒 Заказать / забронировать" : lang === "uzc" ? "🛒 Буюртма бериш / банд қилиш" : "🛒 Buyurtma berish / band qilish";
+  return `${label}: https://t.me/noutgo_robot?start=${data.sku}`;
+}
+const INTRO: Record<string, string> = { uz: "Men noutgo_uz yordamchisiman 🤖", uzc: "Мен noutgo_uz ёрдамчисиман 🤖", ru: "Я помощник noutgo_uz 🤖" };
 
 async function footerFor(lang: string) {
   return (await getSetting(`footer_${lang}`)) || FOOTERS[lang] || FOOTERS.uz;
@@ -421,9 +440,7 @@ async function footerFor(lang: string) {
 const SHORT_TAGS: Record<string, string> = { uz: "🤖 yordamchi", uzc: "🤖 ёрдамчи", ru: "🤖 помощник" };
 async function tagFor(chatId: number, lang: string) {
   if ((await getSetting("footer_mode", "first")) === "every") return footerFor(lang);
-  const { data } = await db.from("bot_messages").select("created_at").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
-  const fresh = !data?.length || Date.now() - new Date(data[0].created_at).getTime() > 12 * 3600_000;
-  return fresh ? footerFor(lang) : SHORT_TAGS[lang] ?? SHORT_TAGS.uz;
+  return SHORT_TAGS[lang] ?? SHORT_TAGS.uz; // the assistant introduces itself in the first reply's text
 }
 // The owner answered this chat recently: the deal is in his hands, so the assistant stays quiet and only
 // reminds him (at most every 30 min per chat) that the customer is waiting.
@@ -483,6 +500,15 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
     r.answer = trimAdminPromises(r.answer, !!r.handoff && !said) || "NO_REPLY";
   }
   if (r.answer && r.answer !== "NO_REPLY") {
+    const { data: lastA } = await db.from("bot_messages").select("created_at").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
+    const fresh = !lastA?.length || Date.now() - new Date(lastA[0].created_at).getTime() > 12 * 3600_000;
+    if (fresh && !/yordamchi|ёрдамчи|помощник/i.test(r.answer)) {
+      const lines = r.answer.split("\n");
+      const greets = /^(assalomu|va alaykum|ассалому|ва алайкум|здравствуйте|добрый)/i.test(lines[0]);
+      r.answer = greets ? [lines[0], INTRO[r.lang] ?? INTRO.uz, ...lines.slice(1)].join("\n") : `${INTRO[r.lang] ?? INTRO.uz}\n${r.answer}`;
+    }
+    const link = await orderLink(r.order, r.lang);
+    if (link) r.answer = `${r.answer}\n\n${link}`;
     await tg("sendMessage", { chat_id: chatId, text: `${r.answer}\n\n${await tagFor(chatId, r.lang)}`, ...via });
     await db.from("bot_messages").insert({ chat_id: chatId, role: "assistant", content: r.answer });
   }
@@ -563,7 +589,7 @@ async function onGroupMessage(m: any) {
   if (r.answer && r.answer !== "NO_REPLY") {
     await tg("sendMessage", {
       chat_id: m.chat.id,
-      text: `${r.answer}${extra ? "\n" + extra : ""}\n\n${await footerFor(r.lang)}`,
+      text: `${r.answer}${extra ? "\n" + extra : ""}${(await orderLink(r.order, r.lang)) ? "\n\n" + (await orderLink(r.order, r.lang)) : ""}\n\n${await footerFor(r.lang)}`,
       reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true },
       reply_markup: button,
     });

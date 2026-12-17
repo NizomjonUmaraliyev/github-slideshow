@@ -99,13 +99,16 @@ async function addons(b: any) {
 async function createOrder(u: any, b: any) {
   const { data: p } = await db.from("products").select("*").eq("sku", b.sku).maybeSingle();
   if (!p || p.status !== "available" || !p.price_usd) return { error: "Mahsulot mavjud emas" };
+  // Held by another order (incl. a rejected payment waiting for a new receipt) — the DB index covers the rest.
+  const { data: held } = await db.from("orders").select("id").eq("product_id", p.id).in("state", ["await_pay", "checking", "rejected", "reserved", "paid", "ready", "shipped"]).limit(1);
+  if (held?.length) return { error: "Bu noutbuk hozir boshqa mijoz uchun band qilingan" };
   const pickup = b.delivery === "pickup";
   const office = !pickup ? (await db.from("bts_offices").select("*").eq("code", String(b.office ?? "")).maybeSingle()).data : null;
   if (!pickup && !office) return { error: "BTS filialini tanlang" };
   if (!String(b.name ?? "").trim() || String(b.phone ?? "").replace(/\D/g, "").length < 9) return { error: "Ism va telefon raqamini kiriting" };
   await touch(u);
   const { data: c } = await db.from("customers").select("session").eq("user_id", u.id).maybeSingle();
-  const price = (c?.session?.deals ?? {})[b.sku] ?? p.price_usd;
+  const price = Math.min((c?.session?.deals ?? {})[b.sku] ?? p.price_usd, p.price_usd);
   const rate = await num("usd_rate", 12000), base = price * rate;
   const dfee = pickup ? 0 : (String(office!.region).startsWith("Toshkent") ? 30000 : 45000);
   const mode: "full" | "deposit" | "later" = pickup ? (["deposit", "later"].includes(b.pay) ? b.pay : "full") : (b.pay === "deposit" ? "deposit" : "full");
@@ -174,8 +177,8 @@ async function receipt(u: any, b: any) {
   return { ok: true, amountOk, cardOk };
 }
 async function cancel(u: any, b: any) {
-  const { data: o } = await db.from("orders").select("id,number,state,user_id").eq("id", b.order_id).eq("user_id", u.id).maybeSingle();
-  if (!o || !["await_pay", "rejected", "reserved"].includes(o.state)) return { error: "Bu buyurtmani bekor qilib bo'lmaydi" };
+  const { data: o } = await db.from("orders").select("id,number,state,user_id,paid_uzs").eq("id", b.order_id).eq("user_id", u.id).maybeSingle();
+  if (!o || !["await_pay", "rejected", "reserved"].includes(o.state) || Number(o.paid_uzs ?? 0) > 0) return { error: "Bu buyurtmani bekor qilib bo'lmaydi — @noutgo ga yozing" };
   await db.from("orders").update({ state: "cancelled", updated_at: new Date().toISOString() }).eq("id", o.id);
   await tg("sendMessage", { chat_id: ADMIN, text: `❌ #${o.number} mijoz tomonidan bekor qilindi (ilova).` });
   return { ok: true };

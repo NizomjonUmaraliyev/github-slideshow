@@ -21,7 +21,7 @@ const PHONE = "+998 20 036 20 03";
 const REGIONS = ["Toshkent sh.", "Toshkent vil.", "Samarqand", "Buxoro", "Farg'ona", "Andijon", "Namangan", "Qashqadaryo", "Surxondaryo", "Xorazm", "Navoiy", "Jizzax", "Sirdaryo", "Qoraqalpog'iston"];
 const MENU = ["💻 Katalog", "🔎 Byudjet bo'yicha", "📦 Buyurtmalarim", "🎁 Do'stni taklif qilish", "💰 Keshbek", "💬 Admin bilan bog'lanish", "🛠 Admin panel"];
 const LEGACY = ["/on", "/off", "/status", "/info", "/address", "/emergency", "/location", "/help"];
-const ACTIVE = ["await_pay", "checking", "reserved", "paid", "ready", "shipped"];
+const ACTIVE = ["await_pay", "checking", "rejected", "reserved", "paid", "ready", "shipped"];
 const INFO_POST = "https://t.me/noutgo_uz/1669";
 const PAGES = "https://nizomjonumaraliyev.github.io/github-slideshow";
 const FX = { party: "5046509860389126442", fire: "5104841245755180586", like: "5107584321108051014", heart: "5159385139981059251" };
@@ -92,7 +92,7 @@ const CUSTOMER_CMDS = [
   { command: "yordam", description: "Yordam va aloqa" },
 ];
 const ADMIN_CMDS = [
-  { command: "admin", description: "🛠 Admin panel" }, { command: "orders", description: "🛠 Buyurtmalarni boshqarish" }, { command: "stats", description: "🛠 Statistika" },
+  { command: "admin", description: "🛠 Admin panel" }, { command: "orders", description: "🛠 Buyurtmalarni boshqarish" }, { command: "neworder", description: "🛠 Mijozga buyurtma tugmasi" }, { command: "stats", description: "🛠 Statistika" },
   { command: "testers", description: "🛠 Testerlar" }, { command: "card", description: "🛠 To'lov kartasi" }, { command: "status", description: "🛠 AI holati" },
   { command: "on", description: "🛠 AI yoqish" }, { command: "off", description: "🛠 AI o'chirish" },
 ];
@@ -168,6 +168,7 @@ const GROUP_HELP = `<b>noutgo boshqaruv guruhi</b>
 Xabarlar mavzularga tushadi: ${TOPICS.map(([, n]) => n).join(" · ")}.
 
 /sync — kanal jadvali va sotilgan e'lonlarni yangilash
+/neworder SKU — mijozga yuboriladigan buyurtma tugmasi
 /stock — sotuvdagi mahsulotlar
 /sold SKU — sotildi deb belgilash (kanal o'zi yangilanadi)
 /cb — keshbek holati
@@ -355,7 +356,7 @@ async function showCard(chat: number, uid: number, sku: string, i = 0, editMsg?:
   const p = await bySku(sku);
   if (!p) return send(chat, "Bu mahsulot topilmadi.");
   if (gone(p)) return soldNote(chat, p);
-  if (p.status !== "available") return send(chat, "Bu mahsulot sotilgan 🙏 Boshqa modellarni ko'ring.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
+  if (p.status !== "available") return send(chat, p.status === "sold" ? "Bu mahsulot sotilgan 🙏 Boshqa modellarni ko'ring." : "Bu noutbuk hali sotuvga chiqmagan — tez orada kanalda e'lon qilamiz. Hozircha sotuvdagilarni ko'ring 👇", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const caption = await cardCaption(p, uid), kb = await cardKb(p, i);
   const photo = (p.photo_ids ?? [])[i];
   if (editMsg && photo) return tg("editMessageMedia", { chat_id: chat, message_id: editMsg, media: { type: "photo", media: photo, caption, parse_mode: "HTML" }, reply_markup: kb });
@@ -411,7 +412,7 @@ async function startOrder(chat: number, from: any, sku: string) {
   if (!p.price_usd) return send(chat, "Bu mahsulotni @noutgo orqali buyurtma qiling 🙏");
   if (await activeOrder(p.id)) return send(chat, "Bu noutbuk hozir boshqa mijoz uchun band qilingan. Boshqa modellarni ko'rasizmi?", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const s = await session(from.id);
-  s.cart = { sku, price: s.deals?.[sku] ?? p.price_usd }; s.step = null; await setSession(from.id, s);
+  s.cart = { sku, price: Math.min(s.deals?.[sku] ?? p.price_usd, p.price_usd) }; s.step = null; await setSession(from.id, s);
   return send(chat, `🛒 <b>${esc(short(p))}</b> — ${s.cart.price}$\nQanday olasiz?`, { reply_markup: { inline_keyboard: [[{ text: "🏠 O'zim olib ketaman (Yunusobod)", callback_data: "dl:p" }], [{ text: "🚚 BTS orqali yetkazish", callback_data: "dl:b" }], [{ text: "⬅️ Kartaga qaytish", callback_data: `card:${sku}:0` }]] } });
 }
 async function pickupInfo(chat: number) {
@@ -670,6 +671,15 @@ async function adminOrders(chat: number) {
   return send(chat, "📦 <b>Oxirgi buyurtmalar</b> — boshqarish uchun tanlang:", { reply_markup: { inline_keyboard: [...(data as any[]).map((o) => [{ text: `#${o.number}${o.is_test ? " 🧪" : ""} · ${(ST[o.state] ?? o.state).replace(/^\S+\s/, "")} · ${o.name ?? ""}`.slice(0, 60), callback_data: `aord:${o.id}` }]), ...(await appRow("📊 Panelda ochish", "#admin"))] } });
 }
 async function adminCommand(chat: number, cmd: string, arg: string): Promise<boolean> {
+  if (cmd === "/neworder") {
+    const p = arg ? await bySku(arg.trim().split(/\s+/)[0].toUpperCase()) : null;
+    if (!p) { await send(chat, "Foydalanish: <code>/neworder SKU</code> (SKU — /stock dan). Mijozga yuboriladigan buyurtma tugmasi tayyorlanadi."); return true; }
+    if (p.status !== "available") { await send(chat, `${esc(short(p))}: hozir sotuvda emas (${esc(p.status)}).`); return true; }
+    await send(chat, "👇 Shu xabarni mijozga yuboring (Forward). Mijoz tugmani bossa — o'zi band qiladi yoki BTS orqali buyurtma beradi, buyurtma tizimga tushadi.");
+    await send(chat, `🛒 <b>${esc(short(p))}</b> — ${priceTxt(p)}\nBuyurtma berish uchun tugmani bosing: o'zingiz olib ketish (band qilish) yoki BTS orqali yetkazish, to'lov — shu botda.\n\nnoutgo_uz · ${PHONE}`,
+      { reply_markup: { inline_keyboard: [[{ text: "🛒 Buyurtma berish", url: `https://t.me/noutgo_robot?start=${p.sku}` }]] } });
+    return true;
+  }
   if (cmd === "/stats") { await stats(chat); return true; }
   if (cmd === "/orders") { await adminOrders(chat); return true; }
   if (cmd === "/testers") {
@@ -798,11 +808,12 @@ async function onTesterMessage(m: any, t: Tester) {
   // steps
   if ((s.step?.t === "name" || s.step?.t === "phone") && !s.cart) { s.step = null; await setSession(from.id, s); }
   if (s.step?.t === "name" && text && !text.startsWith("/")) { s.cart.name = text.replace(/^👤\s*/, "").slice(0, 60); await setSession(from.id, s); return askPhone(chat, from); }
-  if (s.step?.t === "phone" && (m.contact || /^\+?\d[\d\s-]{8,}$/.test(text))) {
-    s.cart.phone = m.contact ? (String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number) : text.trim();
+  if (s.step?.t === "phone" && (m.contact || /^\+?\d{9,13}$/.test(text.replace(/[\s()-]/g, "")))) {
+    s.cart.phone = m.contact ? (String(m.contact.phone_number).startsWith("+") ? m.contact.phone_number : "+" + m.contact.phone_number) : text.replace(/[()]/g, "").replace(/\s+/g, " ").trim();
     await setSession(from.id, s); await db.from("customers").update({ phone: s.cart.phone, ...(m.contact?.user_id === from.id ? { phone_verified: true } : {}) }).eq("user_id", from.id);
     return createOrder(chat, from, t);
   }
+  if (s.step?.t === "phone" && text && !text.startsWith("/") && text !== "❌ Bekor qilish" && !MENU.includes(text)) return send(chat, "Raqamni to'liq yozing, masalan: +998 90 123 45 67 — yoki «📱 Raqamni yuborish» tugmasini bosing.");
   if (s.step?.t === "offer" && /^\d{2,4}\s*\$?$/.test(text.trim())) return bid(chat, from, s.step.sku, parseInt(text, 10));
   if (s.step?.t === "receipt" && (m.photo || m.document)) { react(chat, m.message_id, "👀"); return onReceipt(chat, from, m, s.step.order); }
   if (s.step?.t === "feedback" && text && !text.startsWith("/")) {
@@ -826,7 +837,13 @@ async function onTesterMessage(m: any, t: Tester) {
     }
     if (arg.startsWith("ref_")) await applyReferral(from, arg.slice(4), isNew);
     if (isNew) await send(chat, `🎁 <b>Sizga 7$ bonus berildi!</b> Birinchi noutbuk xaridingizda ishlatasiz (${await num("cb_welcome_days", 90)} kun amal qiladi).`);
-    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\nnoutgo — tekshirilgan b/u noutbuklar. Original zaryadka · 2 hafta kafolat · butun O'zbekiston bo'ylab.${(await live()) ? "" : "\n\n<i>Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
+    await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\nMen noutgo_uz yordamchi botiman 🤖 Shu yerda noutbuk tanlab, band qilishingiz yoki BTS orqali buyurtma berishingiz mumkin.\nnoutgo_uz — tekshirilgan b/u noutbuklar. Original zaryadka · 2 hafta kafolat · butun O'zbekiston bo'ylab.${(await live()) ? "" : "\n\n<i>Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
+    if (/^m\d{1,7}$/.test(arg)) {
+      const { data: bp } = await db.from("products").select("sku").eq("channel_msg_id", Number(arg.slice(1))).maybeSingle();
+      if (bp?.sku) return showCard(chat, from.id, bp.sku);
+      await send(chat, "Bu e'lon botda topilmadi — sotilgan bo'lishi mumkin. Sotuvdagilarni ko'ring yoki @noutgo ga yozing.");
+      return showCatalog(chat);
+    }
     const sku = arg.split("_")[0].toUpperCase();
     if (sku && arg !== "catalog" && !arg.startsWith("ref_") && (await bySku(sku))) return showCard(chat, from.id, sku);
     return showCatalog(chat);
@@ -925,8 +942,8 @@ async function onCallback(q: any) {
       const s = await session(from.id); s.step = { t: "receipt", order: o.id }; await setSession(from.id, s); return send(chat, bal ? `📎 Qolgan <b>${som(due(o))} so'm</b> to'lov chekini (skrinshot yoki PDF) shu yerga yuboring.` : "📎 To'lov chekini (skrinshot yoki PDF) shu yerga yuboring.");
     }
     case "can": {
-      const { data: o } = await db.from("orders").select("id,state,number,user_id").eq("id", Number(a)).maybeSingle();
-      if (!o || o.user_id !== from.id || !["await_pay", "rejected", "reserved"].includes(o.state)) return send(chat, "Bu buyurtmani bekor qilib bo'lmaydi. Admin bilan bog'laning: @noutgo");
+      const { data: o } = await db.from("orders").select("id,state,number,user_id,paid_uzs").eq("id", Number(a)).maybeSingle();
+      if (!o || o.user_id !== from.id || !["await_pay", "rejected", "reserved"].includes(o.state) || Number(o.paid_uzs ?? 0) > 0) return send(chat, "Bu buyurtmani bekor qilib bo'lmaydi. Admin bilan bog'laning: @noutgo");
       await db.from("orders").update({ state: "cancelled", updated_at: new Date().toISOString() }).eq("id", o.id);
       await clearKb(); await send(ADMIN, `❌ #${o.number} mijoz tomonidan bekor qilindi.`);
       return send(chat, "Buyurtma bekor qilindi.");
@@ -997,7 +1014,8 @@ async function onCallback(q: any) {
   if (k === "pok" || k === "pno") {
     await clearKb();
     if (k === "pok") { await confirmPayment(o, from.id); return send(chat, `✅ #${o.number} tasdiqlandi.${o.is_test ? "\n🧪 Test: haqiqiy mahsulot va kanal o'zgarmadi." : ""}`, { reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${o.id}` }], ...(o.is_test ? [[{ text: "⏩ Keyingi bosqich (test)", callback_data: `shp:${o.id}` }]] : [])] } }); }
-    await setState(o, "rejected");
+    // The customer gets 2 hours to send the right receipt; then the order expires and the laptop is free again.
+    await setState(o, "rejected", { reserved_until: new Date(Date.now() + 2 * 3600_000).toISOString() });
     await db.from("payments").update({ state: "rejected", confirmed_by: from.id, decided_at: new Date().toISOString() }).eq("order_id", o.id).eq("state", "pending");
     await send(chat, `❌ #${o.number} rad etildi.`);
     return send(o.user_id, `⚠️ #${o.number}: to'lov topilmadi. Iltimos, chekni tekshirib qayta yuboring yoki admin bilan bog'laning: @noutgo`, { reply_markup: { inline_keyboard: [[{ text: "📎 Chekni qayta yuborish", callback_data: `paid:${o.id}` }]] } });
@@ -1080,7 +1098,8 @@ async function expireOrders() {
   const now = new Date().toISOString();
   const a = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "await_pay").lt("reserved_until", now).select("id,number,user_id");
   const b = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "reserved").eq("pay_mode", "on_pickup").lt("reserved_until", now).select("id,number,user_id");
-  for (const o of [...(a.data ?? []), ...(b.data ?? [])] as any[]) { await send(o.user_id, `⌛ #${o.number}: band qilish muddati tugadi. Noutbuk yana sotuvda — kerak bo'lsa, qaytadan buyurtma bering.`); await send(ADMIN, `⌛ #${o.number} muddati o'tdi.`); }
+  const c = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "rejected").lt("reserved_until", now).select("id,number,user_id");
+  for (const o of [...(a.data ?? []), ...(b.data ?? []), ...(c.data ?? [])] as any[]) { await send(o.user_id, `⌛ #${o.number}: band qilish muddati tugadi. Noutbuk yana sotuvda — kerak bo'lsa, qaytadan buyurtma bering.`); await send(ADMIN, `⌛ #${o.number} muddati o'tdi.`); }
 }
 
 // ------------------------------------------------------------------ entry
@@ -1150,7 +1169,8 @@ function runUpdate(u: any, dry?: { method: string; body: unknown }[]) {
           const text: string = m.text ?? "";
           const cmd = text.split(/\s+/)[0].split("@")[0];
           if (!t) return forward(u);
-          if (LEGACY.includes(cmd) || ((m.location || m.venue) && t.role === "admin") || text === "/start location") return forward(u);
+          if ((LEGACY.includes(cmd) && t.role === "admin") || ((m.location || m.venue) && t.role === "admin") || text === "/start location") return forward(u);
+          if (LEGACY.includes(cmd)) { m.text = "/yordam"; return onTesterMessage(m, t); }
           return onTesterMessage(m, t);
         }
         if (type === "supergroup" && m.chat.id !== GROUP) {
