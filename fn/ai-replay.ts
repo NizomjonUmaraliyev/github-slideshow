@@ -115,6 +115,7 @@ function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()));
 }
 
+const AI_HIDDEN_FIELDS = new Set(["id", "created_at", "price_old_usd", "floor_usd", "photo_ids", "photo_urls", "photo_thumbs", "video_id", "channel_msg_id", "sort"]);
 async function productList(): Promise<string> {
   const lines: string[] = [];
   const { data } = await db.from("products").select("*").eq("status", "available").order("id").limit(400);
@@ -123,8 +124,9 @@ async function productList(): Promise<string> {
     .map((p: any) => { const w = String(p.model).trim().split(/\s+/)[0]; return w === "Microsoft" || w === "Surface" ? "Microsoft Surface" : w; }))].sort();
   if (brands.length) lines.push(`Laptop brands in stock now: ${brands.join(", ")}. A laptop model that is not listed below is NOT in stock.`);
   for (const p of data ?? []) {
+    // Only the current price (price_usd) goes to the AI: never the old/struck price, the floor, or the legacy price text.
     const parts = Object.entries(p)
-      .filter(([k, v]) => !["id", "created_at"].includes(k) && v !== null && String(v).trim() !== "")
+      .filter(([k, v]) => !AI_HIDDEN_FIELDS.has(k) && !(k === "price" && p.price_usd != null) && v !== null && String(v).trim() !== "")
       .map(([k, v]) => `${k}: ${v}`);
     if (parts.length) lines.push("- " + parts.join("; "));
   }
@@ -170,6 +172,15 @@ function writesCyrillic(lastUserTurn: string): boolean {
   const own = lastUserTurn.split("\n").filter((l) => l.trim() && !l.trim().startsWith("[")).slice(-1).join(" ");
   const cyr = (own.match(/[\u0400-\u04FF]/g) ?? []).length, lat = (own.match(/[a-z]/gi) ?? []).length;
   return cyr > 0 && cyr > lat;
+}
+// Photos with no text in the last 2 customer turns and no model named since then.
+const NO_TEXT_PHOTO = "[customer sent a photo with no text";
+function photoModelUnknown(msgs: { role: string; content: string }[]): boolean {
+  const turns = msgs.filter((x) => x.role === "user").slice(-2).map((x) => x.content).join("\n");
+  const at = turns.lastIndexOf(NO_TEXT_PHOTO);
+  if (at < 0) return false;
+  const after = turns.slice(at).split("\n").slice(1).filter((l) => !l.trim().startsWith("[")).join(" ");
+  return after.length < 60 && !/[a-z]-?\d|\d\s?(gb|tb)|https?:|t\.me\//i.test(after);
 }
 // END-HELPERS
 
@@ -311,7 +322,8 @@ async function askClaude(chatId: number, override?: { role: string; content: str
   const [pin, address, emergency] = await Promise.all([getSetting("shop_location"), getSetting("address_text"), getSetting("emergency_phone")]);
   const extra = `\nADMIN-SET DETAILS (override any "pending" placeholders above):\nAddress text: ${address || "(not set — send the pin or HANDOFF)"}\nEmergency phone: ${emergency || "(not set — HANDOFF instead)"}`;
   const script = writesCyrillic(msgs[msgs.length - 1].content) ? "\n\nSCRIPT NOTE: the customer's latest message is written in Cyrillic letters. Reply in Cyrillic: [uzc] for Uzbek, [ru] for Russian. Never answer in Latin letters." : "";
-  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}${script}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
+  const photoNote = photoModelUnknown(msgs) ? "\n\nPHOTO NOTE: the customer sent photos you cannot see and has not named the model. Do not say whether that laptop is available, sold or not available, and do not offer other laptops as replacements for it yet. Ask in one short line for the model name or the noutgo post link." : "";
+  const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}${script}${photoNote}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
     products || "(no product list available — hand off price/stock questions)"
   }\n\n=== MODEL KNOWLEDGE (researched specs + independent battery tests on new units) ===\n${knowledge || "(none)"}`;
   // Provider: bot_settings.ai_provider = "gemini" | "claude" (default claude). Falls back to the other one on error.
