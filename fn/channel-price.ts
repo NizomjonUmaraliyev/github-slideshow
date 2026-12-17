@@ -46,7 +46,7 @@ function priceVersion(text: string, ents: any[], it: any, rate: number) {
   ({ text: t, ents: es } = splice(t, es, m.index + m[1].length, m.index + m[0].length, ` ${it.new}$ (≈${mln(it.new, rate)} mln so‘m)`));
   // 3) 📉 line just above the price line, old price struck through
   const lineStart = m.index;
-  const pre = "📉 Arzonladi: ", old = `${it.old}$`, post = ` ❌ → ${it.new}$ ✅\n`;
+  const pre = "📉 ", old = `${it.old}$`, post = ` ❌ → ${it.new}$ ✅\n`;
   ({ text: t, ents: es } = splice(t, es, lineStart, lineStart, pre + old + post));
   es.push({ type: "strikethrough", offset: lineStart + pre.length, length: old.length });
   es.push({ type: "bold", offset: lineStart + pre.length + old.length + 5, length: `${it.new}$`.length });
@@ -68,8 +68,18 @@ function priceVersion(text: string, ents: any[], it: any, rate: number) {
       ({ text: t, ents: es } = splice(t, es, at, at, `⚠️ Kamchiligi: ${it.defect}\n`));
     }
   }
+  // 6) captions on photos are limited to 1024: drop lines that repeat what the channel and table already say
+  const TRIM = [/^🚚[^\n]*yetkazib berish[^\n]*\n/m, /^\n?📣 @noutgo_uz\s*$/m];
+  const trimmed: string[] = [];
+  for (const re of TRIM) {
+    if (t.length <= 1024) break;
+    const x = re.exec(t);
+    if (x) { ({ text: t, ents: es } = splice(t, es, x.index, x.index + x[0].length, "")); trimmed.push(x[0].trim()); }
+  }
+  t = t.replace(/\s+$/, "");
+  es = es.filter((e) => e.offset < t.length).map((e) => ({ ...e, length: Math.min(e.length, t.length - e.offset) }));
   es.sort((a, b) => a.offset - b.offset);
-  return { text: t, ents: es };
+  return { text: t, ents: es, trimmed };
 }
 
 async function cbuRate() {
@@ -103,12 +113,12 @@ Deno.serve(async (req) => {
     try { r = priceVersion(text, msg.entities ?? msg.caption_entities ?? [], it, rate); }
     catch (e) { out.push({ id, error: String(e) }); continue; }
     const len = r.text.length;
-    if (b.dry) { out.push({ id, len, too_long: isCap && len > 1024, preview: r.text }); continue; }
+    if (b.dry) { out.push({ id, len, too_long: isCap && len > 1024, trimmed: r.trimmed, preview: r.text }); continue; }
     if (isCap && len > 1024) { out.push({ id, error: `caption ${len} > 1024` }); continue; }
     const e = isCap ? await tg("editMessageCaption", { chat_id: CHANNEL, message_id: id, caption: r.text, caption_entities: r.ents, ...(msg.reply_markup ? { reply_markup: msg.reply_markup } : {}) })
                     : await tg("editMessageText", { chat_id: CHANNEL, message_id: id, text: r.text, entities: r.ents, link_preview_options: { is_disabled: true }, ...(msg.reply_markup ? { reply_markup: msg.reply_markup } : {}) });
     await db.from("channel_edit_log").insert({ message_id: id, kind: "price:" + (isCap ? "caption" : "text"), old_text: text, new_text: r.text, ok: !!e.ok, err: e.ok ? null : e.description });
-    out.push({ id, ok: !!e.ok, len, err: e.ok ? undefined : e.description });
+    out.push({ id, ok: !!e.ok, len, trimmed: r.trimmed, err: e.ok ? undefined : e.description });
     await sleep(500);
   }
   return Response.json({ rate, out });
