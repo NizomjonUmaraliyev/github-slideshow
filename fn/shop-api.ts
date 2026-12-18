@@ -74,12 +74,15 @@ async function viaHub(from: any, data: string) {
 }
 const imgSig = async (f: string) => hex(await hmac(enc.encode(BOT), "img:" + f)).slice(0, 20);
 const imgUrl = async (f: string) => `${SUPA}/functions/v1/shop-api?a=img&f=${encodeURIComponent(f)}&s=${await imgSig(f)}`;
+// Accessories may be priced in so'm (price_uzs, fixed); everything else in USD. usdOf gives one number for both.
+let RATE = 12000;
+const usdOf = (p: any, rate = RATE) => Number(p.price_usd) > 0 ? Number(p.price_usd) : Number(p.price_uzs) > 0 ? Math.round(Number(p.price_uzs) / rate * 100) / 100 : null;
 async function view(p: any) {
   // Mirrored CDN copies once every photo is copied (media-mirror stores "" for pending ones); signed Telegram proxy until then.
   const ids: string[] = p.photo_ids ?? [], urls: string[] = p.photo_urls ?? [], th: string[] = p.photo_thumbs ?? [];
   const mirrored = urls.length > 0 && urls.every(Boolean) && (!ids.length || urls.length === ids.length);
   const photos = mirrored ? urls : await Promise.all(ids.map(imgUrl));
-  return { thumbs: mirrored && th.length === urls.length && th.every(Boolean) ? th : photos, sku: p.sku, model: p.model, category: p.category, price: p.price_usd, price_text: p.price, old: p.price_old_usd ?? null, article: p.article_url ?? null, cpu: p.cpu, ram: p.ram_gb, ssd: p.ssd, screen: p.screen, gpu: p.gpu, color: p.color, battery: p.battery_pct, battery_hours: p.battery_hours, cond: p.cond_score, defects: p.defects, description: p.description, photos, has_video: !!p.video_id };
+  return { thumbs: mirrored && th.length === urls.length && th.every(Boolean) ? th : photos, sku: p.sku, model: p.model, category: p.category, price: usdOf(p), som: Number(p.price_uzs) > 0 ? Number(p.price_uzs) : null, price_text: p.price, old: p.price_old_usd ?? null, article: p.article_url ?? null, cpu: p.cpu, ram: p.ram_gb, ssd: p.ssd, screen: p.screen, gpu: p.gpu, color: p.color, battery: p.battery_pct, battery_hours: p.battery_hours, cond: p.cond_score, defects: p.defects, description: p.description, photos, has_video: !!p.video_id };
 }
 async function friendDiscount(uid: number) {
   const { data: r } = await db.from("referrals").select("id").eq("friend_id", uid).eq("state", "joined").maybeSingle();
@@ -94,27 +97,30 @@ const SOFTWARE: Record<string, string> = { chrome: "Google Chrome", telegram: "T
 async function addons(b: any) {
   const software = [...new Set((Array.isArray(b.software) ? b.software : []).map(String))].filter((k) => k in SOFTWARE).map((k) => SOFTWARE[k as string]);
   const skus = [...new Set((Array.isArray(b.accessories) ? b.accessories : []).map(String))].slice(0, 5);
-  const { data } = skus.length ? await db.from("products").select("sku,model,price_usd,category,status").in("sku", skus) : { data: [] as any[] };
-  const accessories = (data ?? []).filter((a: any) => a.category !== "laptop" && a.status === "available" && Number(a.price_usd) > 0).map((a: any) => ({ sku: a.sku, model: a.model, price_usd: Number(a.price_usd) }));
+  const { data } = skus.length ? await db.from("products").select("sku,model,price_usd,price_uzs,category,status").in("sku", skus) : { data: [] as any[] };
+  const accessories = (data ?? []).filter((a: any) => a.category !== "laptop" && a.status === "available" && usdOf(a)).map((a: any) => ({ sku: a.sku, model: a.model, price_usd: usdOf(a) as number }));
   return { software, accessories, acc_usd: accessories.reduce((t: number, a: any) => t + a.price_usd, 0) };
 }
 async function createOrder(u: any, b: any) {
   const { data: p } = await db.from("products").select("*").eq("sku", b.sku).maybeSingle();
-  if (!p || p.status !== "available" || !p.price_usd) return { error: "Mahsulot mavjud emas" };
+  if (!p || p.status !== "available") return { error: "Mahsulot mavjud emas" };
+  if (!usdOf(p)) return { error: "Bu mahsulot narxini admin aniqlab beradi — @noutgo ga yozing" };
+  const laptop = p.category === "laptop";
   // Held by another order (incl. a rejected payment waiting for a new receipt) — the DB index covers the rest.
   const { data: held } = await db.from("orders").select("id").eq("product_id", p.id).in("state", ["await_pay", "checking", "rejected", "reserved", "paid", "ready", "shipped"]).limit(1);
-  if (held?.length) return { error: "Bu noutbuk hozir boshqa mijoz uchun band qilingan" };
+  if (held?.length) return { error: laptop ? "Bu noutbuk hozir boshqa mijoz uchun band qilingan" : "Bu mahsulotga hozir boshqa buyurtma bor — birozdan keyin urinib ko'ring yoki @noutgo ga yozing" };
   const pickup = b.delivery === "pickup";
   const office = !pickup ? (await db.from("bts_offices").select("*").eq("code", String(b.office ?? "")).maybeSingle()).data : null;
   if (!pickup && !office) return { error: "BTS filialini tanlang" };
   if (!String(b.name ?? "").trim() || String(b.phone ?? "").replace(/\D/g, "").length < 9) return { error: "Ism va telefon raqamini kiriting" };
   await touch(u);
   const { data: c } = await db.from("customers").select("session").eq("user_id", u.id).maybeSingle();
-  const price = Math.min((c?.session?.deals ?? {})[b.sku] ?? p.price_usd, p.price_usd);
-  const rate = await num("usd_rate", 12000), base = price * rate;
+  const rate = await num("usd_rate", 12000), list = usdOf(p, rate) as number;
+  const price = Math.min((c?.session?.deals ?? {})[b.sku] ?? list, list);
+  const base = Number(p.price_uzs) > 0 && !(Number(p.price_usd) > 0) ? Number(p.price_uzs) : Math.round(price * rate);
   const dfee = pickup ? 0 : (String(office!.region).startsWith("Toshkent") ? 30000 : 45000);
   const mode: "full" | "deposit" | "later" = pickup ? (["deposit", "later"].includes(b.pay) ? b.pay : "full") : (b.pay === "deposit" ? "deposit" : "full");
-  const disc = await friendDiscount(u.id);
+  const disc = laptop ? await friendDiscount(u.id) : 0; // the friend bonus is for a first laptop only
   const ad = await addons(b), accUzs = ad.acc_usd * rate;
   const live = (await setting("shop_live", "0")) === "1";
   const ins = await db.from("orders").insert({
@@ -123,14 +129,14 @@ async function createOrder(u: any, b: any) {
     delivery_uzs: dfee, total_uzs: base + accUzs + dfee - disc, addons: ad.software.length || ad.accessories.length ? { software: ad.software, accessories: ad.accessories } : null, name: String(b.name).slice(0, 60), phone: String(b.phone).slice(0, 30), pay_mode: mode === "later" ? "on_pickup" : mode,
     reserved_until: new Date(Date.now() + (mode === "later" ? 3 : 2) * 3600e3).toISOString(), channel: "app", is_test: !live, state: mode === "later" ? "reserved" : "await_pay",
   }).select("id").single();
-  if (ins.error) return { error: "Bu noutbuk hozirgina band qilindi" };
+  if (ins.error) return { error: laptop ? "Bu noutbuk hozirgina band qilindi" : "Bu mahsulotga hozirgina boshqa buyurtma tushdi — birozdan keyin urinib ko'ring" };
   const id = ins.data.id, uniq = 10 + (id % 90), total = base + accUzs + dfee - disc + uniq, number = `N-${1000 + id}`;
   const dep = mode === "deposit" ? (await num("deposit_uzs", 300000)) + uniq : 0;
   await db.from("orders").update({ number, total_uzs: total, deposit_uzs: dep }).eq("id", id);
   await db.from("customers").update({ phone: b.phone }).eq("user_id", u.id);
   await log("order", u.id, p.id, { number, total, mode });
   const { data: cu } = await db.from("customers").select("referred_by").eq("user_id", u.id).maybeSingle();
-  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🔔 <b>Yangi buyurtma #${number}</b> (ilova${live ? "" : ", test"})\n${who(u)} · ${esc(b.phone)}\n${esc(p.model)} — ${price}$${ad.accessories.map((a: any) => `\n➕ ${esc(a.model)} — ${a.price_usd}$`).join("")}${ad.software.length ? `\n💿 O'rnatish: ${ad.software.map(esc).join(", ")}` : ""}\n${pickup ? "🏠 Olib ketish" : "🚚 BTS: " + esc(office!.name) + ", " + esc(office!.city)}\nTo'lov: ${mode === "full" ? "to'liq oldindan" : mode === "deposit" ? `band uchun ${som(dep)} so'm` : "ko'rib, keyin (3 soat band)"}\nJami: <b>${som(total)} so'm</b>${disc ? ` (taklif chegirmasi ${som(disc)})` : ""}${cu?.referred_by ? `\n👥 Taklif qilgan: ID ${cu.referred_by}` : ""}`, reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${id}` }]] } });
+  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🔔 <b>Yangi buyurtma #${number}</b> (ilova${live ? "" : ", test"})\n${who(u)} · ${esc(b.phone)}\n${esc(p.model)} — ${Number(p.price_uzs) > 0 && !(Number(p.price_usd) > 0) ? som(base) + " so'm" : price + "$"}${ad.accessories.map((a: any) => `\n➕ ${esc(a.model)} — ${a.price_usd}$`).join("")}${ad.software.length ? `\n💿 O'rnatish: ${ad.software.map(esc).join(", ")}` : ""}\n${pickup ? "🏠 Olib ketish" : "🚚 BTS: " + esc(office!.name) + ", " + esc(office!.city)}\nTo'lov: ${mode === "full" ? "to'liq oldindan" : mode === "deposit" ? `band uchun ${som(dep)} so'm` : "ko'rib, keyin (3 soat band)"}\nJami: <b>${som(total)} so'm</b>${disc ? ` (taklif chegirmasi ${som(disc)})` : ""}${cu?.referred_by ? `\n👥 Taklif qilgan: ID ${cu.referred_by}` : ""}`, reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${id}` }]] } });
   return { id, number, total, deposit: dep, discount: disc, mode, pay_now: mode === "deposit" ? dep : mode === "full" ? total : 0, uniq, card: await setting("payment_card"), holder: await setting("payment_card_name"), reserved_until: Date.now() + (mode === "later" ? 3 : 2) * 3600e3 };
 }
 
@@ -384,6 +390,7 @@ let refcardCache: { jpg: Uint8Array; at: number } | null = null;
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   const url = new URL(req.url), a = url.searchParams.get("a");
+  RATE = await num("usd_rate", 12000);
   if (a === "img") {
     const f = url.searchParams.get("f") ?? "";
     if (url.searchParams.get("s") !== (await imgSig(f))) return new Response("no", { status: 403 });
@@ -420,12 +427,17 @@ Deno.serve(async (req) => {
   }
   if (a === "stock") { // public: which channel posts are on sale now (+ current price) and which are sold/reserved — for noutgo.uz
     const [av, gone, rate] = await Promise.all([
-      db.from("products").select("channel_msg_id,price_usd").eq("status", "available").not("channel_msg_id", "is", null),
+      db.from("products").select("channel_msg_id,price_usd,price_uzs,category,photo_urls,photo_thumbs,photo_ids").eq("status", "available").not("channel_msg_id", "is", null),
       db.from("products").select("channel_msg_id").in("status", ["sold", "reserved"]).not("channel_msg_id", "is", null).order("id", { ascending: false }).limit(300),
       num("usd_rate", 12000),
     ]);
     if (av.error || gone.error) return json({ error: "server" }, 500);
-    return new Response(JSON.stringify({ rate, items: (av.data ?? []).map((p: any) => ({ m: p.channel_msg_id, p: p.price_usd ?? null })), gone: (gone.data ?? []).map((p: any) => p.channel_msg_id) }),
+    return new Response(JSON.stringify({ rate, items: (av.data ?? []).map((p: any) => {
+        // Full-size photos (Telegram keeps up to 1280px; the channel web preview the site used is only 800px) once all are mirrored.
+        const u: string[] = p.photo_urls ?? [], t: string[] = p.photo_thumbs ?? [];
+        const ok = u.length > 0 && u.every(Boolean) && u.length === (p.photo_ids ?? []).length;
+        return { m: p.channel_msg_id, p: Number(p.price_usd) > 0 ? p.price_usd : null, s: Number(p.price_uzs) > 0 ? p.price_uzs : null, c: p.category, ...(ok ? { ph: u, th: t.length === u.length && t.every(Boolean) ? t : u } : {}) };
+      }), gone: (gone.data ?? []).map((p: any) => p.channel_msg_id) }),
       { headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS } });
   }
   if (a === "offices") { // public BTS office list (no personal data)

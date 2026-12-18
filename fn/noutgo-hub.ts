@@ -293,7 +293,17 @@ async function bySku(sku: string): Promise<P | null> { return (await db.from("pr
 // Owner (16 Dec): no colour marks in lists or buttons.
 const dot = (_p: P) => "";
 const short = (p: P) => (p as any).short_name || String(p.model).replace(/\s*\|.*$/, "").replace("Microsoft ", "").replace("Surface ", "").replace(/\s*\(.*?\)/g, "").replace(/ \d+GB\/\d+\w+/, "");
-const priceTxt = (p: P) => (p.price_usd ? `${p.price_usd}$` : esc(p.price));
+// Accessories may be priced in so'm (price_uzs, fixed). somOnly = priced in so'm, not USD.
+const somOnly = (p: any) => !(Number(p?.price_usd) > 0) && Number(p?.price_uzs) > 0;
+const usdOf = (p: any, rate: number) => Number(p?.price_usd) > 0 ? Number(p.price_usd) : somOnly(p) ? Math.round(Number(p.price_uzs) / rate * 100) / 100 : 0;
+// Stock items (chargers, cables, feet — SKUs not tied to one channel unit) stay on sale after an order; one-off units
+// (every laptop, and accessories with a P<post> SKU) are marked sold/reserved as before.
+async function markSold(productId: number, status: "sold" | "reserved") {
+  const { data: p } = await db.from("products").select("sku,category").eq("id", productId).maybeSingle();
+  if (p && p.category !== "laptop" && !/^P\d/.test(String(p.sku ?? ""))) return;
+  await db.from("products").update({ status }).eq("id", productId);
+}
+const priceTxt = (p: P) => (p.price_usd ? `${p.price_usd}$` : somOnly(p) ? `${som(Number((p as any).price_uzs))} so'm` : esc(p.price));
 async function activeOrder(productId: number) {
   return (await db.from("orders").select("id,user_id").eq("product_id", productId).in("state", ACTIVE).maybeSingle()).data;
 }
@@ -339,7 +349,7 @@ async function cardCaption(p: P, uid: number) {
     p.defects ? `⚠️ ${esc(p.defects)}` : null,
     p.category === "laptop" ? "🔌 Original zaryadka · 🛡 2 hafta kafolat" : null,
     "",
-    p.price_usd ? `💰 <b>${p.price_usd}$</b> ≈ ${som(p.price_usd * r)} so'm${deal ? `\n🤝 Siz uchun: <b>${deal}$</b>` : ""}` : `💰 <b>${esc(p.price)}</b>`,
+    p.price_usd ? `💰 <b>${p.price_usd}$</b> ≈ ${som(p.price_usd * r)} so'm${deal ? `\n🤝 Siz uchun: <b>${deal}$</b>` : ""}` : somOnly(p) ? `💰 <b>${som(Number((p as any).price_uzs))} so'm</b>` : `💰 <b>${esc(p.price)}</b>`,
   ].filter((x) => x !== null);
   return lines.join("\n").slice(0, 1000);
 }
@@ -411,11 +421,12 @@ async function bid(chat: number, from: any, sku: string, v: number) {
 async function startOrder(chat: number, from: any, sku: string) {
   const p = await bySku(sku);
   if (!p || p.status !== "available") return send(chat, "Kechirasiz, bu mahsulot hozir mavjud emas.");
-  if (!p.price_usd) return send(chat, "Bu mahsulotni @noutgo orqali buyurtma qiling 🙏");
-  if (await activeOrder(p.id)) return send(chat, "Bu noutbuk hozir boshqa mijoz uchun band qilingan. Boshqa modellarni ko'rasizmi?", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
+  const rate = await num("usd_rate", 12000), list = usdOf(p, rate);
+  if (!list) return send(chat, "Bu mahsulotni @noutgo orqali buyurtma qiling 🙏");
+  if (await activeOrder(p.id)) return send(chat, p.category === "laptop" ? "Bu noutbuk hozir boshqa mijoz uchun band qilingan. Boshqa modellarni ko'rasizmi?" : "Bu mahsulotga hozir boshqa buyurtma bor — birozdan keyin urinib ko'ring yoki @noutgo ga yozing.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const s = await session(from.id);
-  s.cart = { sku, price: Math.min(s.deals?.[sku] ?? p.price_usd, p.price_usd) }; s.step = null; await setSession(from.id, s);
-  return send(chat, `🛒 <b>${esc(short(p))}</b> — ${s.cart.price}$\nQanday olasiz?`, { reply_markup: { inline_keyboard: [[{ text: "🏠 O'zim olib ketaman (Yunusobod)", callback_data: "dl:p" }], [{ text: "🚚 BTS orqali yetkazish", callback_data: "dl:b" }], [{ text: "⬅️ Kartaga qaytish", callback_data: `card:${sku}:0` }]] } });
+  s.cart = { sku, price: Math.min(s.deals?.[sku] ?? list, list) }; s.step = null; await setSession(from.id, s);
+  return send(chat, `🛒 <b>${esc(short(p))}</b> — ${priceTxt(p)}\nQanday olasiz?`, { reply_markup: { inline_keyboard: [[{ text: "🏠 O'zim olib ketaman (Yunusobod)", callback_data: "dl:p" }], [{ text: "🚚 BTS orqali yetkazish", callback_data: "dl:b" }], [{ text: "⬅️ Kartaga qaytish", callback_data: `card:${sku}:0` }]] } });
 }
 async function pickupInfo(chat: number) {
   const loc = JSON.parse((await setting("shop_location")) || "null");
@@ -465,10 +476,10 @@ async function askPhone(chat: number, from: any) {
 async function createOrder(chat: number, from: any, t: Tester) {
   const s = await session(from.id), c = s.cart; if (!c) return;
   const p = await bySku(c.sku); if (!p) return;
-  const r = await num("usd_rate", 12000), base = c.price * r;
+  const r = await num("usd_rate", 12000), base = somOnly(p) ? Number((p as any).price_uzs) : Math.round(c.price * r);
   const pickup = c.delivery === "p";
   const dfee = pickup ? 0 : (String(c.region ?? "").startsWith("Toshkent") ? 30000 : 45000);
-  const disc = await friendDiscount(from.id);
+  const disc = p.category === "laptop" ? await friendDiscount(from.id) : 0; // the friend bonus is for a first laptop only
   const mode: "full" | "deposit" | "later" = pickup ? (c.pay ?? "full") : (c.pay === "deposit" ? "deposit" : "full");
   const isLive = await live();
   const office = c.office ? (await db.from("bts_offices").select("*").eq("code", c.office).maybeSingle()).data : null;
@@ -582,14 +593,14 @@ async function confirmPayment(o: any, adminId: number) {
     await log("bot", "paid", o.user_id, o.product_id, { number: o.number });
     await send(o.user_id, `✅ <b>To'lov qabul qilindi — buyurtma #${o.number} tasdiqlandi!</b>\n\n${o.delivery === "pickup" ? `Noutbuk tayyor. Kelishdan oldin qo'ng'iroq qiling: ${PHONE}` : "Noutbukni BTS'ga topshiramiz va trek raqamini rasm bilan yuboramiz."}\n\nRahmat, noutgo'ni tanlaganingiz uchun! 🙏`, { message_effect_id: FX.party });
   }
-  if (!o.is_test) await db.from("products").update({ status: o.pay_mode === "deposit" ? "reserved" : "sold" }).eq("id", o.product_id);
+  if (!o.is_test) await markSold(o.product_id, o.pay_mode === "deposit" ? "reserved" : "sold");
 }
 async function confirmBalance(o: any, adminId: number) {
   const now = new Date().toISOString();
   await db.from("payments").update({ state: "confirmed", confirmed_by: adminId, decided_at: now }).eq("order_id", o.id).eq("state", "pending");
   await db.from("orders").update({ paid_uzs: o.total_uzs, updated_at: now }).eq("id", o.id);
   await log("bot", "paid", o.user_id, o.product_id, { number: o.number, balance: due(o) });
-  if (!o.is_test) await db.from("products").update({ status: "sold" }).eq("id", o.product_id);
+  if (!o.is_test) await markSold(o.product_id, "sold");
   await sticker(o.user_id, "🎉");
   await send(o.user_id, `✅ <b>#${o.number}: to'lov to'liq qabul qilindi.</b>\nRahmat! Noutbukni olganingizdan so'ng «✅ Qabul qildim» tugmasini bosing.`, { message_effect_id: FX.party, reply_markup: ["shipped", "delivered", "ready"].includes(o.state) ? { inline_keyboard: [[{ text: "✅ Qabul qildim", callback_data: `rcv:${o.id}`, style: "success" }]] } : undefined });
 }
@@ -650,6 +661,7 @@ async function compareMenu(chat: number, a: string) {
 }
 async function compare(chat: number, a: string, b: string) {
   const [p, q] = [await bySku(a), await bySku(b)]; if (!p || !q) return; if (gone(p)) return soldNote(chat, p); if (gone(q)) return soldNote(chat, q);
+  if (p.category !== "laptop" || q.category !== "laptop") return send(chat, "⚖️ Solishtirish faqat noutbuklar uchun.", { reply_markup: { inline_keyboard: [[{ text: "⚖️ Noutbuklarni solishtirish", callback_data: "cmp:" }]] } });
   const r = (k: string, x: unknown, y: unknown) => `<tr><td>${k}</td><td>${esc(x ?? "—")}</td><td>${esc(y ?? "—")}</td></tr>`;
   const html = `<h3>⚖️ Solishtirish</h3><table bordered striped><tr><th></th><th>${esc(short(p))}</th><th>${esc(short(q))}</th></tr>${r("Narx", priceTxt(p), priceTxt(q))}${r("Protsessor", p.cpu, q.cpu)}${r("RAM", p.ram_gb + "GB", q.ram_gb + "GB")}${r("SSD", p.ssd, q.ssd)}${r("Ekran", p.screen, q.screen)}${r("Grafika", p.gpu, q.gpu)}${r("Batareya", p.battery_pct ? p.battery_pct + "%" : null, q.battery_pct ? q.battery_pct + "%" : null)}${r("Holati", p.cond_score, q.cond_score)}${r("Kamchilik", p.defects ?? "yo'q", q.defects ?? "yo'q")}</table>`;
   return rich(chat, html, `${short(p)}: ${p.price_usd}$ · ${short(q)}: ${q.price_usd}$`, { inline_keyboard: [[{ text: "🛒 " + short(p), callback_data: `ord:${p.sku}`, style: "success" }, { text: "🛒 " + short(q), callback_data: `ord:${q.sku}`, style: "success" }], [{ text: "⬅️ Katalog", callback_data: "cat" }]] });
@@ -1026,7 +1038,7 @@ async function onCallback(q: any) {
     return send(o.user_id, `⚠️ #${o.number}: to'lov topilmadi. Iltimos, chekni tekshirib qayta yuboring yoki admin bilan bog'laning: @noutgo`, { reply_markup: { inline_keyboard: [[{ text: "📎 Chekni qayta yuborish", callback_data: `paid:${o.id}` }]] } });
   }
   if (k === "atr") { const s = await session(from.id); s.step = { t: "track", order: o.id }; await setSession(from.id, s); return send(chat, `📦 #${o.number}: BTS chekining rasmini yuboring, izohiga trek raqamini yozing.`); }
-  if (k === "aho") { await clearKb(); if (!o.is_test) await db.from("products").update({ status: "sold" }).eq("id", o.product_id); await handOver(o); return send(chat, `🤝 #${o.number} topshirildi deb belgilandi.`); }
+  if (k === "aho") { await clearKb(); if (!o.is_test) await markSold(o.product_id, "sold"); await handOver(o); return send(chat, `🤝 #${o.number} topshirildi deb belgilandi.`); }
   if (k === "adl") { await clearKb(); await setState(o, "delivered"); await send(o.user_id, `📬 #${o.number}: buyurtmangiz yetkazildi. Iltimos, qabul qilganingizni tasdiqlang:`, { reply_markup: { inline_keyboard: [[{ text: "✅ Qabul qildim", callback_data: `rcv:${o.id}`, style: "success" }]] } }); return send(chat, "Belgilandi."); }
   if (k === "acn") { await clearKb(); await setState(o, "cancelled"); if (!o.is_test) await db.from("products").update({ status: "available" }).eq("id", o.product_id).eq("status", "reserved"); await send(o.user_id, `❌ #${o.number} buyurtmangiz bekor qilindi. Savollar bo'lsa: @noutgo`); return send(chat, `#${o.number} bekor qilindi.`); }
 }
