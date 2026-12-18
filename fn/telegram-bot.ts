@@ -89,7 +89,7 @@ const priceLabel = (p: any) => p.price_usd ? `${p.price_usd}$` : p.price_uzs ? `
 async function postNote(msgId: number, caption: string, how: string): Promise<string> {
   const ps = await productForPost(msgId);
   if (ps.length) {
-    const items = ps.map((p: any) => `SKU ${p.sku} "${p.short_name || p.model}" — ${p.status === "available" ? `IN STOCK, price ${priceLabel(p)}` : p.status === "reserved" ? "RESERVED by another buyer right now" : "SOLD"}`).join("; ");
+    const items = ps.map((p: any) => `SKU ${p.sku} "${p.short_name || p.model}" — ${p.status === "available" ? (p.price_usd || p.price_uzs ? `IN STOCK, price ${priceLabel(p)}` : "IN STOCK, price not set yet — the admin will tell it") : p.status === "reserved" ? "RESERVED by another buyer right now" : "SOLD"}`).join("; ");
     return `[${how} noutgo channel post #${msgId} → ${items}]`;
   }
   if (/sotildi|продан/i.test(caption)) return `[${how} an old noutgo channel post #${msgId} — that item is SOLD]`;
@@ -274,7 +274,8 @@ BUYING A SPECIFIC LAPTOP
 GREETING
 - If the note GREETING NEEDED appears at the end of these instructions, start with a short greeting and, on the next line, introduce yourself in one short sentence as the shop's assistant: Uzbek "Assalomu alaykum! 😊" + "Men noutgo_uz yordamchisiman.", Uzbek Cyrillic "Ассалому алайкум! 😊" + "Мен noutgo_uz ёрдамчисиман.", Russian "Здравствуйте! 😊" + "Я помощник noutgo_uz.". Then answer the question. Otherwise do NOT greet or introduce yourself again — just continue the chat like a person would.
 - A bare greeting ("Assalomu alaykum", "salom", a 👋 sticker, ".") gets a short, warm reply and one open question — "Qanday yordam bera olaman?" — nothing more. Don't list laptops, don't ask about purpose and budget yet, don't explain what we sell.
-- If the customer writes "Assalomu alaykum", answer "Va alaykum assalom!".
+- If the customer greeted first ("Assalomu alaykum", "salom", "Ассалому алайкум", "Здравствуйте"), your greeting line is the reply to it — "Va alaykum assalom! 😊" / "Ва алайкум ассалом! 😊" / "Здравствуйте! 😊" — never greet twice in one message.
+- Before using ORDER, the customer must have said they want to buy (see BUYING A SPECIFIC LAPTOP). A forwarded post or "bormi?" alone is a question, not a purchase.
 - If the note says RETURNING CUSTOMER, never write "Xush kelibsiz" — just "Assalomu alaykum!" (or "Va alaykum assalom!") and continue from where the chat stopped.
 
 ANSWER EVERY QUESTION
