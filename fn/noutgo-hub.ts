@@ -841,8 +841,10 @@ async function onTesterMessage(m: any, t: Tester) {
     if (isNew) await send(chat, `🎁 <b>Sizga 7$ bonus berildi!</b> Birinchi noutbuk xaridingizda ishlatasiz (${await num("cb_welcome_days", 90)} kun amal qiladi).`);
     await send(chat, `<b>Assalomu alaykum, ${esc(from.first_name)}!</b>\nMen noutgo_uz yordamchi botiman 🤖 Shu yerda noutbuk tanlab, band qilishingiz yoki BTS orqali buyurtma berishingiz mumkin.\nnoutgo_uz — tekshirilgan b/u noutbuklar. Original zaryadka · 2 hafta kafolat · butun O'zbekiston bo'ylab.${(await live()) ? "" : "\n\n<i>Test rejimi — faqat testerlar ko'radi.</i>"}`, { reply_markup: mainKb(t.role === "admin") });
     if (/^m\d{1,7}$/.test(arg)) {
-      const { data: bp } = await db.from("products").select("sku").eq("channel_msg_id", Number(arg.slice(1))).maybeSingle();
-      if (bp?.sku) return showCard(chat, from.id, bp.sku);
+      // The website sends the product's own channel message id; one post can hold several products (e.g. two chargers).
+      const { data: here } = await db.from("products").select("sku,short_name,model,price_usd").eq("status", "available").eq("channel_msg_id", Number(arg.slice(1))).limit(10);
+      if (here?.length === 1) return showCard(chat, from.id, here[0].sku);
+      if (here && here.length > 1) return send(chat, "Bu e'londa bir nechta mahsulot bor — qaysi biri kerak?", { reply_markup: { inline_keyboard: here.map((x: any) => [{ text: `${short(x)}${x.price_usd ? " — " + x.price_usd + "$" : ""}`, callback_data: `card:${x.sku}:0` }]) } });
       await send(chat, "Bu e'lon botda topilmadi — sotilgan bo'lishi mumkin. Sotuvdagilarni ko'ring yoki @noutgo ga yozing.");
       return showCatalog(chat);
     }
