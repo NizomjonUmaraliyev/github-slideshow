@@ -642,8 +642,11 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
   await sleep(REPLY_DELAY_MS);
   if (m.photo && !m.caption) await sleep(8000);
   if ((await latestUserMsgId(chatId)) !== myId) return;
-  if ((await getSetting("ai_enabled", "1")) !== "1" || (await chatPaused(chatId))) return;
-  if (connId && (await ownerActive(chatId))) return remindOwner(chatId, ownerChat, m);
+  if ((await getSetting("ai_enabled", "1")) !== "1") return;
+  // The owner is handling this chat (just replied, or within quiet hours): the assistant stays quiet,
+  // but the owner is always told the customer is waiting (before, a paused chat got no reminder at all).
+  if (connId && ((await chatPaused(chatId)) || (await ownerActive(chatId)))) return remindOwner(chatId, ownerChat, m);
+  if (await chatPaused(chatId)) return;
 
   await tg("sendChatAction", { chat_id: chatId, action: "typing", ...via });
   const r = parseAnswer(await askClaude(chatId));
@@ -684,11 +687,14 @@ async function onBusinessMessage(m: any) {
 
   if (m.from?.id === conn.owner_id) {
     // Owner replied manually: remember it, AI stays quiet in this chat for a while.
-    await db.from("bot_messages").insert({ chat_id: chatId, role: "assistant", content: await describeMsg(m, "admin") });
+    // Stored as the shop's own message, so the AI history doesn't read "[customer sent a photo]" as said by us.
+    const said = (await describeMsg(m, "admin")).replace(/^\[customer /, "[the shop owner ").replace(" — you cannot see photos", "");
+    await db.from("bot_messages").insert({ chat_id: chatId, role: "assistant", content: said });
     await db.from("bot_chats").upsert({
       chat_id: chatId,
       paused_until: new Date(Date.now() + TAKEOVER_MINUTES * 60_000).toISOString(),
       owner_at: new Date().toISOString(),
+      reminded_at: null, // the next customer message after the owner's reply reminds him again
       updated_at: new Date().toISOString(),
     });
     return;
