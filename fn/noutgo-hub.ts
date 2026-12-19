@@ -5,7 +5,8 @@
 //  • Channel: deletes "photo updated" notices; logs posts / joins / leaves / reactions / comments.
 //  While shop_live = 0 every order is a test order: real stock and the channel are never touched.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { ctx, route, adminGroup, forget as forgetGroup, TOPICS } from "./_admin_route.ts";
+import { ctx, route, adminGroup, forget as forgetGroup, TOPICS, ADMIN as OWNER_ID } from "./_admin_route.ts";
+import { parseAsk, searchRows, report, HELP as PROFIT_HELP, type Sheet } from "./_profit.ts";
 
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -174,6 +175,7 @@ Xabarlar mavzularga tushadi: ${TOPICS.map(([, n]) => n).join(" · ")}.
 /stock — sotuvdagi mahsulotlar
 /sold SKU — sotildi deb belgilash (kanal o'zi yangilanadi)
 /cb — keshbek holati
+/foyda SKU narx — foyda va taqqoslash (📈 Foyda mavzusida shunchaki <code>P1972 290</code>)
 /stats · /orders · /admin — avvalgidek
 /help — shu ro'yxat`;
 async function fnCall(name: string, body: Record<string, unknown>) {
@@ -232,9 +234,57 @@ async function groupCommand(m: any, t: Tester) {
     const sum = (a: any[] | null, f: (x: any) => boolean) => (a ?? []).filter(f).reduce((t, x) => t + x.amount_c, 0);
     return send(chat, `💰 <b>Keshbek</b>\nMijozlardagi balans: ${usd(sum(w, (x) => x.bucket === "main"))}$ + bonus ${usd(sum(w, (x) => x.bucket === "welcome"))}$\nKutilayotgan so'rovlar: ${pend ?? 0}\n7 kunda berildi: ${usd(sum(l, (x) => x.amount_c > 0))}$ · ishlatildi: ${usd(-sum(l, (x) => x.kind === "redeem"))}$`);
   }
+  // 📈 Foyda topic (owner only): "SKU price" → profit and benchmarks from the noutgo sheet costs.
+  const grp = await adminGroup((k) => setting(k));
+  if (cmd === "/foyda" || (grp?.topics.profit && m.message_thread_id === grp.topics.profit && text && !text.startsWith("/"))) return profitAsk(m);
   // Everything else an admin types here works like in the private chat: admin commands, replies to customers, amounts.
   const s = await session(m.from.id);
   if (text.startsWith("/") || s.step || m.photo || m.document) return onTesterMessage(m, t);
+}
+
+// ------------------------------------------------------------------ owner-only profit check
+async function ensureProfitTopic(): Promise<number | null> {
+  const g = await adminGroup((k) => setting(k));
+  if (!g) return null;
+  if (g.topics.profit) return g.topics.profit;
+  const r = await tg("createForumTopic", { chat_id: g.id, name: "📈 Foyda (faqat siz)", icon_color: 0x6FB9F0 });
+  if (!r.ok) return null;
+  const topics = { ...g.topics, profit: r.result.message_thread_id };
+  await setSetting("admin_group", JSON.stringify({ id: g.id, topics }));
+  forgetGroup();
+  await tg("sendMessage", { chat_id: g.id, message_thread_id: topics.profit, parse_mode: "HTML", text: PROFIT_HELP });
+  return topics.profit;
+}
+async function profitAsk(m: any) {
+  const chat = m.chat.id, thread = m.message_thread_id;
+  const say = (text: string) => tg("sendMessage", { chat_id: chat, ...(thread ? { message_thread_id: thread } : {}), parse_mode: "HTML", text, link_preview_options: { is_disabled: true } });
+  if (m.from?.id !== OWNER_ID) return; // costs and profit are for the owner only
+  const raw = await setting("profit_sheet");
+  if (!raw) return say("Sheet ma'lumoti hali yuklanmagan. Claude chatida «sync sheet» deb yozing.");
+  const sheet: Sheet = JSON.parse(raw);
+  const rate = await num("usd_rate", 12000);
+  const ask = parseAsk(m.text ?? "", rate);
+  if (!ask || !ask.query) return say(PROFIT_HELP);
+  const q = ask.query.toUpperCase().replace(/\s+/g, "");
+  let p: any = null;
+  if (/^P?\d{3,5}$/.test(q)) {
+    const n = Number(q.replace("P", ""));
+    p = (await db.from("products").select("*").eq("sku", "P" + n).maybeSingle()).data ?? (await db.from("products").select("*").eq("channel_msg_id", n).order("id", { ascending: false }).limit(1).maybeSingle()).data;
+  } else if (/^[A-Z0-9-]{3,16}$/.test(q)) p = (await db.from("products").select("*").eq("sku", q).maybeSingle()).data;
+  let rows = p ? sheet.rows.filter((r) => r.sku === p.sku) : [];
+  if (p && !rows.length) return say(`${esc(p.short_name || p.model)} (${esc(p.sku)}) — noutgo sheet'da tannarxi topilmadi${p.category !== "laptop" ? " (aksessuarlar sheet'da yo'q)" : ""}. Sheet'dagi nomini yozing, masalan: <code>surface book 3 290</code>`);
+  if (!p) {
+    const open = sheet.rows.filter((r) => r.status.toLowerCase() !== "sold");
+    rows = searchRows(open, ask.query);
+    if (!rows.length) rows = searchRows(sheet.rows, ask.query).slice(0, 3);
+    if (!rows.length) return say(`«${esc(ask.query)}» sheet'da topilmadi.\n\n${PROFIT_HELP}`);
+    if (rows[0].sku) p = (await db.from("products").select("*").eq("sku", rows[0].sku).maybeSingle()).data;
+  }
+  const usd = ask.usd ?? (p?.price_usd ? Number(p.price_usd) : rows[0].sell ?? null);
+  if (!usd) return say("Narxni ham yozing, masalan: <code>" + esc(ask.query) + " 300</code>");
+  let text = report(sheet, rows[0], usd, p, rate);
+  if (rows.length > 1) text += "\n\nYana mos qatorlar: " + rows.slice(1, 4).map((r) => `${esc(r.name)} (${esc(r.tab)} ${r.row}) — tannarx ${r.cost}$ → ${usd - (r.cost ?? 0) >= 0 ? "+" : ""}${Math.round((usd - (r.cost ?? 0)) * 100) / 100}$`).join("; ");
+  return say(text);
 }
 
 async function customer(from: any): Promise<{ row: any; isNew: boolean }> {
@@ -1160,6 +1210,7 @@ Deno.serve(async (req) => {
     const g = await adminGroup((k) => setting(k));
     const own = [g?.id, GROUP, CHANNEL].filter(Boolean);
     if (READ.includes(method)) return Response.json(await tg(method, body));
+    if (method === "ensureProfitTopic") return Response.json({ ok: true, topic: await ensureProfitTopic() });
     if (["setChatDescription", "setChatTitle"].includes(method) && own.includes(Number(body.chat_id))) return Response.json(await tg(method, body));
     if (method === "setChatPhoto" && Number(body.chat_id) === g?.id && /^https:\/\/raw\.githubusercontent\.com\/NizomjonUmaraliyev\//.test(body.photo_url ?? "")) {
       const img = await (await fetch(body.photo_url)).blob();

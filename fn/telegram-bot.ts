@@ -230,7 +230,8 @@ async function productList(): Promise<string> {
 // BEGIN-HELPERS
 const ADMIN_WORD = /(admin|админ|администратор)/i;
 const WRITE_WORD = /(yozadi|ёзади|напишет|bog['ʻ‘’`]?lan|боғлан|свяж)/i;
-const isAdminPromise = (s: string) => ADMIN_WORD.test(s) && WRITE_WORD.test(s);
+// Owner, 19 Dec: one seller, one voice — any sentence about "the admin" (will write, write to the admin, ask the admin) goes.
+const isAdminPromise = (s: string) => ADMIN_WORD.test(s) && (WRITE_WORD.test(s) || /(yoz|ёз|напиш|aniq|аниқ|уточн|aytib|айтиб|so'r|сўр|спрос|murojaat|мурожаат|обрат)/i.test(s));
 const sentences = (line: string) => line.split(/(?<=[.!?])\s+/);
 function hasAdminPromise(text: string): boolean {
   return text.split("\n").some((l) => sentences(l).some(isAdminPromise));
@@ -268,6 +269,23 @@ function photoModelUnknown(msgs: { role: string; content: string }[]): boolean {
   if (at < 0) return false;
   const after = turns.slice(at).split("\n").slice(1).filter((l) => !l.trim().startsWith("[")).join(" ");
   return after.length < 60 && !/[a-z]-?\d|\d\s?(gb|tb)|https?:|t\.me\//i.test(after);
+}
+// Uzbek Latin → Cyrillic, for a reply tagged [uzc] that slipped into Latin words. Brand/tech words, SKUs,
+// links and anything with digits stay as written.
+const KEEP_LATIN = new Set("surface book laptop go pro studio lenovo ideapad yoga slim thinkpad thinkbook legion hp omnibook elitebook envy pavilion victus asus vivobook zenbook tuf rog acer swift aspire nitro dell xps latitude inspiron apple macbook air imac samsung galaxy msi dynabook portege toshiba microsoft windows office copilot snapdragon elite plus intel core ryzen amd nvidia geforce gtx rtx max-q iris xe uhd adreno oled ips ssd nvme ram ddr4 ddr5 lpddr4x lpddr5 lpddr5x gb tb usb usb-c type-c hdmi thunderbolt wi-fi wifi bluetooth bts noutgo noutgo_uz telegram mini app max ai pc x".split(" "));
+const L2C: [RegExp, string][] = [[/o['ʻ‘’`]/g, "ў"], [/g['ʻ‘’`]/g, "ғ"], [/sh/g, "ш"], [/ch/g, "ч"], [/yo/g, "ё"], [/yu/g, "ю"], [/ya/g, "я"], [/ye/g, "е"], [/['ʻ‘’`]/g, "ъ"],
+  [/a/g, "а"], [/b/g, "б"], [/d/g, "д"], [/e/g, "е"], [/f/g, "ф"], [/g/g, "г"], [/h/g, "ҳ"], [/i/g, "и"], [/j/g, "ж"], [/k/g, "к"], [/l/g, "л"], [/m/g, "м"], [/n/g, "н"],
+  [/o/g, "о"], [/p/g, "п"], [/q/g, "қ"], [/r/g, "р"], [/s/g, "с"], [/t/g, "т"], [/u/g, "у"], [/v/g, "в"], [/x/g, "х"], [/y/g, "й"], [/z/g, "з"], [/c/g, "с"], [/w/g, "в"]];
+function cyrWord(w: string): string {
+  const lower = w.toLowerCase();
+  if (KEEP_LATIN.has(lower.replace(/['ʻ‘’`]$/, "")) || /\d/.test(w) || /[A-Z].*[A-Z]/.test(w) || w.length < 2) return w;
+  let c = lower.startsWith("e") ? "э" + lower.slice(1) : lower;
+  for (const [re, to] of L2C) c = c.replace(re, to);
+  return /^[A-Z]/.test(w) ? c.charAt(0).toUpperCase() + c.slice(1) : c;
+}
+export function toUzCyr(text: string): string {
+  return text.split(/(https?:\/\/\S+|t\.me\/\S+|@\w+|\bP\d{3,5}\b)/).map((part, i) => i % 2 ? part
+    : part.replace(/[A-Za-z]+(?:['ʻ‘’`][A-Za-z]+)*['ʻ‘’`]?/g, cyrWord)).join("");
 }
 // END-HELPERS
 
@@ -448,7 +466,7 @@ async function askClaude(chatId: number, override?: { role: string; content: str
   const script = writesCyrillic(lastTurn)
     ? (uzbekCyrillic(lastTurn)
       ? "\n\nSCRIPT NOTE: the customer writes UZBEK in Cyrillic letters (not Russian). Reply in Uzbek Cyrillic: start with [uzc]. Never answer in Russian or in Latin letters."
-      : "\n\nSCRIPT NOTE: the customer's latest message is written in Cyrillic letters. Reply in Cyrillic: [uzc] if it is Uzbek, [ru] if it is Russian. Never answer in Latin letters.")
+      : "\n\nSCRIPT NOTE: the customer writes RUSSIAN. Write the WHOLE reply in Russian ([ru]) — every sentence, not only the greeting. Never switch to Uzbek or Latin letters.")
     : "\n\nSCRIPT NOTE: the customer's own words are in Latin letters: reply in Uzbek Latin [uz] (or Russian [ru] only if they wrote Russian in Latin). Forwarded post texts in Russian or Cyrillic do NOT change the reply language.";
   const photoNote = photoModelUnknown(msgs) ? "\n\nPHOTO NOTE: the customer sent photos you cannot see and has not named the model. Do not say whether that laptop is available, sold or not available, and do not offer other laptops as replacements for it yet. Ask in one short line for the model name or the noutgo post link." : "";
   const system = `${RULES}${extraRules ? "\n\nADMIN EXTRA RULES (follow these too):\n" + extraRules : ""}${group ? "\n" + GROUP_RULES : ""}${greet ? (returning ? "\n\nGREETING NEEDED — RETURNING CUSTOMER" : "\n\nGREETING NEEDED") : ""}${script}${photoNote}\n\nLOCATION PIN: ${pin ? "saved" : "not saved"}\n\n=== BUSINESS INFO ===\n${info || "(not filled in yet)"}${extra}\n\n=== PRODUCT LIST ===\n${
@@ -543,6 +561,7 @@ function parseAnswer(raw: string) {
   const tag = answer.match(/^\s*\[(uz|uzc|ru)\]\s*/i);
   const lang = tag ? tag[1].toLowerCase() : /[а-яё]/i.test(answer) ? "ru" : "uz";
   if (tag) answer = answer.slice(tag[0].length).trim();
+  if (lang === "uzc") answer = toUzCyr(answer); // script lock: an Uzbek-Cyrillic reply never mixes in Latin words
   if (answer.toUpperCase().includes("NO_REPLY") && answer.length < 20) answer = "NO_REPLY";
   return { answer, lang, handoff: hm ? hm[1].trim() : null, wantsLocation, wantsLocationDm, order: om ? om[1].toUpperCase() : null, photos: pm ? pm[1].toUpperCase() : null };
 }
@@ -632,7 +651,7 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
   if ((await latestUserMsgId(chatId)) !== myId || (await chatPaused(chatId))) return; // newer message or owner took over
   // "The admin will write" only when we really hand off, and not again if one of our last replies already said it.
   // Owner, 19 Dec: one seller, one voice — never "the admin will write"; the HANDOFF alert reaches him anyway.
-  if (hasAdminPromise(r.answer)) r.answer = trimAdminPromises(r.answer, false) || "NO_REPLY";
+  if (hasAdminPromise(r.answer)) r.answer = trimAdminPromises(r.answer, false) || r.answer;
   if (r.answer && r.answer !== "NO_REPLY") {
     const { data: lastA } = await db.from("bot_messages").select("created_at").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
     const fresh = !lastA?.length || Date.now() - new Date(lastA[0].created_at).getTime() > 12 * 3600_000;
