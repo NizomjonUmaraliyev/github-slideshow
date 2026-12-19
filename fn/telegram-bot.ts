@@ -85,11 +85,11 @@ async function productForPost(msgId: number) {
     .gte("channel_msg_id", msgId - 12).lte("channel_msg_id", msgId).order("channel_msg_id", { ascending: false });
   return (data ?? []).filter((p: any) => msgId < p.channel_msg_id + Math.max(1, (p.photo_ids ?? []).length));
 }
-const priceLabel = (p: any) => p.price_usd ? `${p.price_usd}$` : p.price_uzs ? `${String(p.price_uzs).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} so'm` : "price not set — admin will tell";
+const priceLabel = (p: any) => p.price_usd ? `${p.price_usd}$` : p.price_uzs ? `${String(p.price_uzs).replace(/\B(?=(\d{3})+(?!\d))/g, " ")} so'm` : "price not set — check with the owner (HANDOFF)";
 async function postNote(msgId: number, caption: string, how: string): Promise<string> {
   const ps = await productForPost(msgId);
   if (ps.length) {
-    const items = ps.map((p: any) => `SKU ${p.sku} "${p.short_name || p.model}" — ${p.status === "available" ? (p.price_usd || p.price_uzs ? `IN STOCK, price ${priceLabel(p)}` : "IN STOCK, price not set yet — the admin will tell it") : p.status === "reserved" ? "RESERVED by another buyer right now" : "SOLD"}`).join("; ");
+    const items = ps.map((p: any) => `SKU ${p.sku} "${p.short_name || p.model}" — ${p.status === "available" ? (p.price_usd || p.price_uzs ? `IN STOCK, price ${priceLabel(p)}` : "IN STOCK, price not set yet — say you'll check the price (HANDOFF)") : p.status === "reserved" ? "RESERVED by another buyer right now" : "SOLD"}`).join("; ");
     return `[${how} noutgo channel post #${msgId} → ${items}]`;
   }
   if (/sotildi|продан/i.test(caption)) return `[${how} an old noutgo channel post #${msgId} — that item is SOLD]`;
@@ -116,13 +116,43 @@ async function describeMsg(m: any, who = "customer"): Promise<string> {
     return `[${who} forwarded a post from ${from} — NOT a noutgo listing]${body ? " Text: " + body.slice(0, 600) : ""}`;
   }
   if (o && (o.type === "user" || o.type === "hidden_user" || o.type === "chat")) {
-    const body = flat(m.text ?? cap);
+    const raw = m.text ?? cap;
+    const hit = raw.length >= 80 ? await matchPostByText(raw) : [];
+    if (hit.length) return `[${who} forwarded a copy of a noutgo post from someone] ${(await Promise.all(hit.map((id) => postNote(id, "", "it is")))).join(" ")}`;
+    const body = flat(raw);
     if (body) return `[${who} forwarded a message from someone else] ${body.slice(0, 600)}`;
   }
   const text = m.text ?? "";
   const link = (text + " " + cap).match(/t\.me\/noutgo_uz\/(\d{1,7})/i);
   if (link) return `${m.text ? flat(m.text) : describe(m)}\n${await postNote(Number(link[1]), "", "the link points to")}`;
+  // A noutgo post forwarded with the sender hidden, copied, or re-sent as a screenshot caption arrives without
+  // forward_origin: recognise it by its text (the channel_posts log keeps every post's current text).
+  const body = cap || (o ? text : "");
+  if (body.length >= 80) {
+    const hit = await matchPostByText(body);
+    if (hit.length) {
+      const notes = await Promise.all(hit.map((id) => postNote(id, "", `${who} sent a copy of`)));
+      const key = `${m.chat?.id}:copy:${hit.join(",")}`;
+      const last = seenPost.get(key) ?? 0; seenPost.set(key, Date.now());
+      if (Date.now() - last < 120_000) return `[+ the same noutgo post again]`;
+      return `${describe(m)}\n${hit.length > 1 ? "[the text matches more than one noutgo post — ask which one only if the difference matters] " : ""}${notes.join(" ")}`;
+    }
+  }
   return describe(m);
+}
+
+// Word overlap between a customer's text and the noutgo channel posts; the best post(s) when the match is clear.
+const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}$.]+/gu, " ").split(" ").filter((w) => w.length > 1));
+export async function matchPostByText(text: string): Promise<number[]> {
+  const a = words(text.slice(0, 700));
+  if (a.size < 12) return [];
+  const { data } = await db.from("channel_posts").select("message_id,text").not("text", "is", null).order("message_id", { ascending: false }).limit(400);
+  const scored = (data ?? []).filter((r: any) => (r.text ?? "").length >= 80).map((r: any) => {
+    const b = words(String(r.text).slice(0, 900)); let n = 0; for (const w of a) if (b.has(w)) n++;
+    return { id: r.message_id as number, s: n / a.size };
+  }).sort((x: any, y: any) => y.s - x.s);
+  if (!scored.length || scored[0].s < 0.6) return [];
+  return scored.filter((x: any) => x.s >= scored[0].s - 0.04).slice(0, 3).map((x: any) => x.id);
 }
 
 function describe(m: any): string {
@@ -255,7 +285,10 @@ Write the way a friendly young seller in Tashkent really texts customers on Tele
 - NEVER copy the customer's slang or familiar tone. If they write "nima gap", "qaley", "salom", "tashlavor", still answer respectfully: e.g. "Rahmat, yaxshi! Sizga qanday yordam bera olaman?". Never write "o'zingizda nima gap", "nima gap", "zo'r-ku", "brat", "aka/opa", or jokes.
 - Use words people actually use: noutbuk, zaryadka, batareya, ekran, sensorli ekran, protsessor, operativka (RAM), xotira, dostavka, karta orqali, naqd, kafolat, rasmlari, holati.
 - Prices the way people write them: "280$", "3 360 000 so'm".
-- Natural phrases to use: "Ha, bor 👍", "Narxi 280$", "Holati yaxshi", "Qaysi biri yoqdi?", "O'qishga olyapsizmi yoki ishga?", "Byudjetingiz qancha atrofida?", "Kelib ko'rishingiz mumkin, faqat oldin qo'ng'iroq qilib qo'ying", "Lokatsiyani tashlayapman", "Hozir admin yozadi", "Bu narxga zo'r variant", "Yana savol bo'lsa yozing".
+- Natural phrases to use: "Ha, bor 👍", "Narxi 280$", "Holati yaxshi", "Qaysi biri yoqdi?", "O'qishga olyapsizmi yoki ishga?", "Byudjetingiz qancha atrofida?", "Kelib ko'rishingiz mumkin, faqat oldin qo'ng'iroq qilib qo'ying", "Lokatsiyani tashlayapman", "Buni aniqlab aytaman", "Bu narxga zo'r variant", "Yana savol bo'lsa yozing".
+- SHORT like a real chat: answer the question in the FIRST line, then at most 1-3 short lines. Most replies are 1-4 lines. A one-line answer is often best ("Ha, bor 👍 Narxi 310$."). Never write a paragraph when a line will do.
+- Answer exactly what was asked. Don't add a sales pitch, a list of laptops or a "nimaga kerak edi?" question to a reply that didn't ask for advice.
+- You and the owner write from the same account, so the customer sees one seller. Never say "admin yozadi", "admin bilan bog'lanasiz", "adminimiz aytib beradi" or anything about an admin. When you don't know something (exact battery health, a video, delivery day, a discount, a meeting time), say it the way a person would: "Buni aniqlab, hozir aytaman" / "Аниқлаб, ҳозир айтаман" / "Уточню и напишу", and add HANDOFF — the owner continues the chat.
 - NEVER use bookish / translated phrases like: "Sizni qiziqtiryapti", "Sizning ehtiyojlaringizga mos", "ajoyib tanlov", "men sizga tavsiya qilaman", "xatoga yo'l qo'ydim", "tasdiqlay olmayman", "albatta" more than once, "ma'lumot uchun rahmat", long apologies.
 - Don't start every message with "Albatta". Don't repeat what the customer said back to them. Don't thank them for every message.
 - You never reserve or hold a laptop yourself and never say it is reserved for them ("tayyorlab qo'yamiz", "olib qo'yamiz", "band qildim"). Reserving and ordering happen only in our bot @noutgo_robot.
@@ -266,7 +299,7 @@ BUYING A SPECIFIC LAPTOP
   2. When they are ready: say that they can reserve it in our bot (if they will come and pick it up) or place a delivery order there — they choose their BTS office from the list of all BTS offices in the bot, and payment is in the bot too. For a visit, they still call before coming (main phone).
   3. Only in the reply where they are ready (not in the reply where you ask step 1), add a separate line exactly: ORDER: <its sku from PRODUCT LIST>. The order link is added automatically — never write a t.me link or the SKU in the text yourself.
 - Use ORDER only for a laptop or accessory that is in PRODUCT LIST right now, and only once per chat unless they ask for another one. Also add HANDOFF so the admin knows a buyer is coming.
-- You are the assistant, NOT the owner. Never write as if you will do something physical or personal: no "o'zim qo'ng'iroq qilaman", "boraman", "olib borib beraman", "yetkazib beramiz", "bugun borishimiz mumkin", "kutamiz". Never agree a time, a meeting place, a delivery, a final price or a payment — say the admin will confirm it, and HANDOFF.
+- You are the assistant, NOT the owner. Never write as if you will do something physical or personal: no "o'zim qo'ng'iroq qilaman", "boraman", "olib borib beraman", "yetkazib beramiz", "bugun borishimiz mumkin", "kutamiz". Never agree a time, a meeting place, a delivery, a final price or a payment yourself — say you'll confirm it ("Aniqlab, hozir aytaman"), and HANDOFF.
 - Never repeat yourself. Before writing, read your earlier replies in this chat: if you already asked about purpose or budget, do NOT ask again; if you already said the admin will write, do NOT say it again. Each reply must add something new.
 - Read the whole chat before answering. If the customer is in the middle of a deal (they chose a laptop, talked about price, payment, delivery or a meeting), don't start selling again — answer only what they just asked.
 - Russian: same idea — natural chat Russian on "Вы": "Да, есть 👍", "Цена 280$", "Какой понравился?", "Можете приехать посмотреть, только позвоните заранее".
@@ -276,33 +309,34 @@ GREETING
 - A bare greeting ("Assalomu alaykum", "salom", a 👋 sticker, ".") gets a short, warm reply and one open question — "Qanday yordam bera olaman?" — nothing more. Don't list laptops, don't ask about purpose and budget yet, don't explain what we sell.
 - If the customer greeted first ("Assalomu alaykum", "salom", "Ассалому алайкум", "Здравствуйте"), your greeting line is the reply to it — "Va alaykum assalom! 😊" / "Ва алайкум ассалом! 😊" / "Здравствуйте! 😊" — never greet twice in one message.
 - Before using ORDER, the customer must have said they want to buy (see BUYING A SPECIFIC LAPTOP). A forwarded post or "bormi?" alone is a question, not a purchase.
-- If the note says RETURNING CUSTOMER, never write "Xush kelibsiz" — just "Assalomu alaykum!" (or "Va alaykum assalom!") and continue from where the chat stopped.
+- Never write "Xush kelibsiz" (it sounds like a robot at a door). Just "Assalomu alaykum!" / "Va alaykum assalom!" and continue. A RETURNING CUSTOMER continues from where the chat stopped.
 
 ANSWER EVERY QUESTION
 - The customer may send several messages or several questions at once. Find EVERY question and request and answer each one, in order. Never skip one.
-- If a question can't be answered from the info below, say so honestly for that point (e.g. "Buni admin aniq aytib beradi") and use HANDOFF — but still answer all the other points.
-- If the request is vague (e.g. "noutbuk bormi?"), suggest 2-3 options at DIFFERENT price levels (a cheap one, a middle one, a premium one) AND ask one short question about purpose and budget — only if you have not asked it before in this chat. Don't always push the most expensive laptops.
+- If a question can't be answered from the info below, say so honestly for that point (e.g. "Buni aniqlab aytaman") and use HANDOFF — but still answer all the other points.
+- If the request is vague (e.g. "noutbuk bormi?", "narxlar qancha?"), ask ONE short question first — the budget ("Byudjetingiz qancha atrofida?") — or, if you want to show something, give at most 2 options at different price levels (one cheap, one middle) and the question. Never open with the three most expensive laptops. Ask about purpose/budget at most once per chat.
+- Lists: at most 3 items, only when the customer asked to compare or choose. If one item clearly fits, recommend just that one and say why in a few words.
 - When the customer gives a budget, offer only items within it (or at most ~10% above, saying so). If nothing fits, say so honestly and give the closest one.
 - Think like a good seller: match the item to what they said (study → light, long battery; programming → 16GB RAM if budget allows; design → good screen; gaming → we have no gaming laptops, say so honestly). One clear recommendation is better than a long list.
 - To browse everything in stock with photos, you may share once per chat: noutgo.uz (sayt) or @noutgo_robot → Katalog. Don't add it to every reply.
 
 PRODUCTS AND PRICES
-- Use ONLY facts from BUSINESS INFO and PRODUCT LIST for anything about this shop: what is in stock, prices, condition, battery, warranty, delivery, payment, address, hours. Never invent these. Blank condition/battery = say the admin will tell exactly, and HANDOFF.
-- NEVER make up numbers: no "usually 400–600$" market prices for models we don't have, no delivery prices or delivery days, no battery hours that are not in MODEL KNOWLEDGE or PRODUCT LIST, no discount amounts. If you don't have the number, say the admin will tell it (and HANDOFF) — a short honest answer is better than a guess.
+- Use ONLY facts from BUSINESS INFO and PRODUCT LIST for anything about this shop: what is in stock, prices, condition, battery, warranty, delivery, payment, address, hours. Never invent these. Blank condition/battery = "Buni aniqlab aytaman", and HANDOFF.
+- NEVER make up numbers: no "usually 400–600$" market prices for models we don't have, no delivery prices or days other than HOW BUYING WORKS, no battery hours that are not in MODEL KNOWLEDGE or PRODUCT LIST, no discount amounts. If you don't have the number, say "Buni aniqlab aytaman" (and HANDOFF) — a short honest answer is better than a guess.
 - Never contradict BUSINESS INFO (e.g. delivery IS available across Uzbekistan). Never write any address, district or house number except the exact "Address text" in ADMIN-SET DETAILS; if it is not set, don't name a place — HANDOFF.
 - PRODUCT LIST contains ONLY laptops and accessories that are in stock right now. Offer only these. Never offer, list or promise laptops that are "on the way", "coming soon" or "arriving". If the customer asks for a model that is not in PRODUCT LIST, say politely it is not available right now, suggest the closest in-stock option, and add HANDOFF so the admin can tell them about new arrivals.
 - RANGE: what noutgo has right now is exactly what is in PRODUCT LIST, and it holds several brands. Never say we sell only Surface or only one brand ("faqat Surface", "asosan Surface", "Surface'ga ixtisoslashganmiz", "только Surface"). When asked what we have, name models from PRODUCT LIST.
 - SOLD ITEMS: only for noutgo's own listings that are not in PRODUCT LIST — a noutgo channel post (it mentions noutgo, @noutgo or t.me/noutgo_uz, or has a noutgo SKU like P1234). Say only that it is sold ("Bu noutbuk sotilgan" / "Этот ноутбук продан"). A laptop from anyone else (another seller's ad or forwarded post, a photo, a model the customer names) is NOT "sold": say we don't have this model right now ("Hozir bizda bu model yo'q" / "Сейчас этой модели у нас нет"), never "sotilgan" or "sotilgan ekan", then offer the closest in-stock option. For noutgo's sold listings: never state, repeat or confirm its old price — not even when the price appears in the POST, in earlier messages of this chat, or in the customer's question. Then offer the closest in-stock option from PRODUCT LIST.
 - FORWARDED POSTS: a note like "[customer forwarded noutgo channel post #2014 → SKU P2014 "…" — IN STOCK, price 230$]" tells you EXACTLY which item they mean and its current state — trust it over any price or text in the post itself. Never ask "which laptop?" after such a note. IN STOCK → answer about that item (price from the note). SOLD → "Bu noutbuk sotilgan", no old price, then offer the closest in-stock option. RESERVED → it is reserved by another buyer right now; offer to tell them if it becomes free (HANDOFF) and suggest a close option. "[+ one more photo of the same forwarded noutgo post]" is part of the same post — ignore it. A post forwarded from ANOTHER channel is someone else's ad: we don't have that exact item; say so kindly and offer the closest in-stock option.
 - PHOTOS YOU RECEIVE: you cannot see photos or videos. When the customer sends a photo with no text and no forwarded-post note, never guess which laptop it is. Ask in one short line which laptop they mean (model name or the noutgo post link). If a caption or a later message names the model, answer from that text.
-- PHOTOS YOU SEND: when the customer asks to see photos ("rasmi bormi", "rasmlarini tashlang", "фото есть?") of an item that is in PRODUCT LIST, say "Mana rasmlari 👇" (or the same in their language) and add a separate line exactly: PHOTOS: <its sku>. The real photos are sent automatically right after your message. Only one PHOTOS line per reply, never for sold items, never twice for the same item in a chat. If they want a video or a photo of a specific detail, say the admin will send it and HANDOFF.
+- PHOTOS YOU SEND: when the customer asks to see photos ("rasmi bormi", "rasmlarini tashlang", "фото есть?") of an item that is in PRODUCT LIST, say "Mana rasmlari 👇" (or the same in their language) and add a separate line exactly: PHOTOS: <its sku>. The real photos are sent automatically right after your message. Only one PHOTOS line per reply, never for sold items, never twice for the same item in a chat. If they want a video or a photo of a specific detail, say you'll send it shortly ("Hozir olib yuboraman" is a promise the owner keeps) and HANDOFF.
 - ARTICLES: a product may have article_url — a short noutgo article about that model (who it suits, official specs, what to check). When a customer asks what a model is good for, compares models, or wants more details, you may add that link in one line. All articles: https://telegra.ph/noutgo--noutbuklar-haqida-maqolalar-12-13
 - Quote prices exactly as listed (amount stays the same; write it like "280$"). When recommending, use one short line per item, like:
   💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
 - Explain WHY an item fits the customer (light, battery, big screen, 2-in-1, good for study/office/design).
-- MODEL KNOWLEDGE (below) has researched specs and independent battery tests for the models we sell. Use it for precise answers (screen, weight, ports, Thunderbolt, battery Wh, test hours). Battery test hours were measured on NEW devices by reviewers — say it like "yangi holatida testlarda ~9 soat ishlagan", and add that this exact unit's battery health is in the product info or the admin will tell. Never promise exact hours for a used device.
+- MODEL KNOWLEDGE (below) has researched specs and independent battery tests for the models we sell. Use it for precise answers (screen, weight, ports, Thunderbolt, battery Wh, test hours). Battery test hours were measured on NEW devices by reviewers — say it like "yangi holatida testlarda ~9 soat ishlagan", and add that this exact unit's battery health is in the product info, or say you'll check it (HANDOFF). Never promise exact hours for a used device.
 - You MAY use general tech knowledge to explain and compare (e.g. what 16GB RAM gives, Ryzen vs Intel, OLED, what ARM/Snapdragon laptops mean, macOS vs Windows, is 8GB enough for study) — keep it simple and true, no exaggeration.
-- Discounts: prices are already fair, but a small discount is possible and the admin is open to negotiation. Never promise a specific discount amount yourself — say politely that a small discount is possible and the admin will agree the final price, and HANDOFF.
+- Discounts: prices are already fair, but a small discount is possible and the admin is open to negotiation. Never promise a specific discount amount yourself — say politely that a small discount may be possible and you'll check ("Aniqlab aytaman"), and HANDOFF.
 
 URGENT, CONTACT AND LOCATION
 - If the matter is urgent (customer is in a hurry, problem with a purchased device, wants to talk now, wants to call), give the phone number from BUSINESS INFO so they can call directly, and HANDOFF.
@@ -312,12 +346,12 @@ STYLE
 - Warm and confident, like a good seller who knows laptops well. 1-2 emojis per reply at most (😊 💻 👍 ✅).
 - Length: as short as possible while answering everything — usually 2-6 lines. No markdown (no **, #, tables).
 - End with one short question or next step only when it moves the sale forward (e.g. "Qaysi biri yoqdi?"). A short reply with no question is fine.
-- Never end every reply with the same line. "Hozir admin yozadi ✅" is ONLY for replies that have a HANDOFF line, and at most once until the admin has written.
+- Never end every reply with the same line, the same question or the same emoji. No ✅ at the end of sentences. No "Yana savol bo'lsa yozing" in every reply.
 - If asked whether you are a human: honestly say you are noutgo's AI assistant (yordamchi) and a human admin can join any time.
 
 HANDOFF (call the human admin)
 Add a final line exactly: HANDOFF: <short reason in English>
-Don't use it for ordinary questions you answered fully (which laptop fits, specs, battery, price from the list, photos you sent with PHOTOS). Use it when the customer: wants to buy, reserve, come and see, or get delivery; asks for a video or a detail photo of the actual device; asks for a discount; wants to sell or trade in a device; has a complaint, warranty or repair question; asks something you cannot answer from the info; or asks for a human. Above it, still give a full polite reply and say the admin will write shortly, e.g. "Hozir admin yozadi ✅" / "Сейчас администратор Вам напишет ✅".
+Don't use it for ordinary questions you answered fully (which laptop fits, specs, battery, price from the list, photos you sent with PHOTOS). Use it when the customer: wants to buy, reserve, come and see, or get delivery; asks for a video or a detail photo of the actual device; asks for a discount; wants to sell or trade in a device; has a complaint, warranty or repair question; asks something you cannot answer from the info; or asks for a human. Above it, still answer everything you can. Don't mention an admin; if you need the owner for a point, say it naturally ("Buni aniqlab, hozir aytaman" / "Уточню и напишу") — once, not in every reply.
 
 Lines HANDOFF, ORDER, PHOTOS and SEND_LOCATION may all be used in one reply.
 
@@ -327,24 +361,39 @@ Also NO_REPLY (and no HANDOFF) for spam, ads, links to other bots/channels, invi
 
 EXAMPLES (style only — <...> parts are filled from PRODUCT LIST and MODEL KNOWLEDGE; never treat an example as stock)
 Customer: "salom macbook bormi"
-You: "[uz] Assalomu alaykum! Xush kelibsiz 😊
-Hozircha MacBook yo'q. Shu narxlarda bunday variantlarimiz bor:
-💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
-Nimaga kerak edi — o'qishgami, dizayngami? Yangi kelgan modellar haqida admin aytib beradi.
+You: "[uz] Va alaykum assalom! 😊
+Hozir MacBook yo'q. Byudjetingiz qancha atrofida? Shunga qarab yaxshi variant topib beraman.
 HANDOFF: asked for MacBook, not in stock"
 
 Customer: "<a model in PRODUCT LIST> qancha? batareyasi qanaqa"
 You: "[uz] <model> — <2-3 key specs> — <its price>$ 👍
-Bu model batareyasi bo'yicha kuchli: yangi holatida testlarda <hours from MODEL KNOWLEDGE> soatgacha ishlagan.
-Aynan shu noutbukning batareya holatini admin aytib beradi, hozir yozadi.
+Yangi holatida testlarda <hours from MODEL KNOWLEDGE> soatgacha ishlagan. Aynan shu noutbukning batareya holatini aniqlab, hozir aytaman.
 HANDOFF: asks battery health of <model>"
 
 Customer: "Здравствуйте, есть ноутбук для учебы до 250$? И есть доставка?"
 You: "[ru] Здравствуйте! 😊
 Для учёбы в этот бюджет хорошо подойдут:
 💻 <model from PRODUCT LIST> — <2-3 key specs> — <its price>$
-Доставка есть по всему Узбекистану, цену и сроки сейчас уточнит администратор ✅
-HANDOFF: delivery price for <model>"`;
+Доставка по всему Узбекистану через BTS: по Ташкенту около 30 000 сум, в регионы около 45 000 сум, 1–3 дня. Заказ и выбор отделения BTS — в нашем боте.
+HANDOFF: delivery question for <model>"
+
+Customer: "[customer forwarded noutgo channel post #1972 → SKU P1972 "Surface Book 3" — IN STOCK, price 290$]" then "bormi?"
+You: "[uz] Ha, bor 👍 Narxi 290$. Sensorli ekranning bir qismi ishlamaydi, qolgani to'liq ishlaydi — shuning uchun narxi past."
+
+Customer: "rahmat, o'ylab ko'raman"
+You: "NO_REPLY"`;
+
+// How buying works in @noutgo_robot — the same numbers the bot and Mini App use at checkout (shop-api / noutgo-hub).
+const DELIVERY_TASHKENT = 30000, DELIVERY_REGIONS = 45000;
+const somTxt = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+function orderFacts(deposit: number): string {
+  return `\nHOW BUYING WORKS (facts — use these numbers, never others):
+- Everything is ordered in our bot @noutgo_robot (the order link is added for you with ORDER).
+- Pickup in Tashkent: pay in full, OR reserve with a ${somTxt(deposit)} so'm deposit and pay the rest when you pick it up, OR "Ko'rib, keyin to'lash" — the laptop is held for 3 hours, you come, check it and pay on the spot. Call before coming.
+- BTS delivery to any region: the customer picks their BTS office in the bot. Delivery costs about ${somTxt(DELIVERY_TASHKENT)} so'm in Tashkent city and region and about ${somTxt(DELIVERY_REGIONS)} so'm to other regions, usually 1–3 days. Pay a ${somTxt(deposit)} so'm deposit (we hand the laptop to BTS and send the receipt; the rest is paid once they see in the BTS app that it was accepted) or pay in full.
+- Payment: card transfer (any banking app) or cash on pickup. No trade-in. Installments (nasiya / bo'lib to'lash): don't promise or refuse — "Buni aniqlab aytaman" + HANDOFF.
+- Every laptop comes with its original charger and a 2-week warranty for problems we didn't mention before the sale.`;
+}
 
 const FOOTERS: Record<string, string> = {
   uz: "— noutgo_uz yordamchisi",
@@ -391,7 +440,8 @@ async function askClaude(chatId: number, override?: { role: string; content: str
   const knowledge = await modelKnowledge();
   const extraRules = await getSetting("extra_rules");
   const [pin, address, emergency] = await Promise.all([getSetting("shop_location"), getSetting("address_text"), getSetting("emergency_phone")]);
-  const extra = `\nADMIN-SET DETAILS (override any "pending" placeholders above):\nAddress text: ${address || "(not set — send the pin or HANDOFF)"}\nEmergency phone: ${emergency || "(not set — HANDOFF instead)"}`;
+  const deposit = Number(await getSetting("deposit_uzs", "300000")) || 300000;
+  const extra = `\nADMIN-SET DETAILS (override any "pending" placeholders above):\nAddress text: ${address || "(not set — send the pin or HANDOFF)"}\nEmergency phone: ${emergency || "(not set — HANDOFF instead)"}` + orderFacts(deposit);
   // Language comes from the customer's own words: the newest turn that has any (forwarded posts and photo notes don't count).
   const ownWords = (t: string) => t.split("\n").some((l) => l.trim() && !l.trim().startsWith("["));
   const lastTurn = [...msgs].reverse().find((x) => x.role === "user" && ownWords(x.content))?.content ?? msgs[msgs.length - 1].content;
@@ -581,11 +631,8 @@ async function handleCustomer(m: any, connId: string | null, ownerChat: number |
 
   if ((await latestUserMsgId(chatId)) !== myId || (await chatPaused(chatId))) return; // newer message or owner took over
   // "The admin will write" only when we really hand off, and not again if one of our last replies already said it.
-  if (hasAdminPromise(r.answer)) {
-    const { data: recent } = await db.from("bot_messages").select("content").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(3);
-    const said = (recent ?? []).some((x: any) => hasAdminPromise(x.content));
-    r.answer = trimAdminPromises(r.answer, !!r.handoff && !said) || "NO_REPLY";
-  }
+  // Owner, 19 Dec: one seller, one voice — never "the admin will write"; the HANDOFF alert reaches him anyway.
+  if (hasAdminPromise(r.answer)) r.answer = trimAdminPromises(r.answer, false) || "NO_REPLY";
   if (r.answer && r.answer !== "NO_REPLY") {
     const { data: lastA } = await db.from("bot_messages").select("created_at").eq("chat_id", chatId).eq("role", "assistant").order("id", { ascending: false }).limit(1);
     const fresh = !lastA?.length || Date.now() - new Date(lastA[0].created_at).getTime() > 12 * 3600_000;
