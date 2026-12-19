@@ -9,7 +9,10 @@ export type SheetRow = {
   tab: string; row: number; name: string; buy: number | null; ship: number | null; extra: number | null;
   cost: number | null; sell: number | null; profit: number | null; status: string; arrival: string; sold: string; sku?: string | null;
 };
-export type Sheet = { synced_at: string; rows: SheetRow[]; expenses?: Record<string, { label: string; usd: number }[]> };
+// stats are computed at sync time from the sold rows (so the stored copy stays small): last 30 days, this month,
+// and per model family (see family()).
+export type Stats = { recent: { n: number; profit: number; margin: number }; month: { n: number; profit: number; expenses: number }; families: Record<string, { n: number; sell: number; profit: number }> };
+export type Sheet = { synced_at: string; rows: SheetRow[]; stats?: Stats; expenses?: Record<string, { label: string; usd: number }[]> };
 export type Product = { sku: string; model: string; short_name?: string | null; price_usd?: number | null; price_uzs?: number | null; channel_msg_id?: number | null; category?: string; status?: string };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -70,6 +73,15 @@ export function calc(row: SheetRow, usd: number): Calc {
 }
 
 export function benchmarks(sheet: Sheet, row: SheetRow, now = new Date()) {
+  if (sheet.stats) {
+    const st = sheet.stats, fam = family(row.name), f = st.families[fam], arrived = dmy(row.arrival);
+    return {
+      recentN: st.recent.n, recentProfit: st.recent.profit, recentMargin: st.recent.margin,
+      sameN: f?.n ?? 0, sameProfit: f?.profit ?? 0, sameSell: f?.sell ?? 0, fam,
+      monthProfit: st.month.profit, monthN: st.month.n, monthExpenses: st.month.expenses,
+      daysInStock: arrived ? Math.max(0, Math.floor((now.getTime() - arrived.getTime()) / 864e5)) : null,
+    };
+  }
   const sold = sheet.rows.filter((r) => r.status.toLowerCase() === "sold" && r.sell && r.cost != null && r.profit != null);
   const since = now.getTime() - 30 * 864e5;
   const recent = sold.filter((r) => (dmy(r.sold)?.getTime() ?? 0) >= since);
@@ -120,3 +132,18 @@ Yozing: <code>SKU narx</code> yoki <code>post narx</code>
 Masalan: <code>P1972 290</code> · <code>2014 240$</code> · <code>P2002 6,5mln</code> · <code>surface laptop 5 16/512 420</code>
 Narxsiz yozsangiz (<code>P1972</code>) hozirgi narx bo'yicha hisoblayman.
 Xarajatlar noutgo sheet'dan olinadi.`;
+
+// Used by the sync step: sold rows → Stats.
+export function buildStats(rows: SheetRow[], expenses: Sheet["expenses"], now = new Date()): Stats {
+  const sheet: Sheet = { synced_at: "", rows, expenses };
+  const b = benchmarks({ ...sheet, stats: undefined }, { name: "", tab: "", row: 0, buy: null, ship: null, extra: null, cost: null, sell: null, profit: null, status: "", arrival: "", sold: "" }, now);
+  const families: Stats["families"] = {};
+  for (const r of rows) {
+    if (r.status.toLowerCase() !== "sold" || !r.sell || r.profit == null) continue;
+    const k = family(r.name), f = families[k] ?? { n: 0, sell: 0, profit: 0 };
+    f.sell = (f.sell * f.n + r.sell) / (f.n + 1); f.profit = (f.profit * f.n + r.profit) / (f.n + 1); f.n++;
+    families[k] = f;
+  }
+  for (const f of Object.values(families)) { f.sell = r2(f.sell); f.profit = r2(f.profit); }
+  return { recent: { n: b.recentN, profit: r2(b.recentProfit), margin: Math.round(b.recentMargin * 1000) / 1000 }, month: { n: b.monthN, profit: r2(b.monthProfit), expenses: b.monthExpenses }, families };
+}
