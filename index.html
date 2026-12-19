@@ -293,6 +293,7 @@ function menuSheet(){
     <button data-go="info">ℹ️ <span>To'lov va yetkazish tartibi</span></button>
     <button data-go="channel">📢 <span>noutgo kanali</span></button>
     <button data-go="site">🌐 <span>noutgo.uz — sayt</span></button>
+    <button data-go="insta">📷 <span>Instagram — noutgo.uz</span></button>
     <button data-theme-toggle>🌓 <span>Mavzu: ${THEME_NAME[themePref()]}</span></button>
     <button data-go="call">📞 <span>${esc(S.me?.pickup?.phone||"+998 20 036 20 03")}</span></button>
     <button data-close>✕ <span>Yopish</span></button></div></div>`);
@@ -661,7 +662,7 @@ document.addEventListener("click", async e=>{
   if(d.accept){ await api("accept",{sku:S.pid, price:Number(d.accept)}); S.deals[S.pid]=Number(d.accept); S.offerMsg[S.pid]=`🤝 Kelishdik: <b>${d.accept}$</b>.`; return render(); }
   if("share" in d) return share("product", S.pid);
   if("story" in d){ const p=S.items.find(x=>x.sku===S.pid); if(!p) return; haptic(); tg.shareToStory(p.photos[0], { text: `${short(p.model)} — ${priceOf(p)}$ · noutgo`, widget_link: { url: `https://t.me/noutgo_robot?startapp=${p.sku}`, name: "noutgo'da ko'rish" } }); return; }
-  if(d.go){ $("sb")?.remove(); const g=d.go; if(g==="admin") return tg?.openTelegramLink?.("https://t.me/noutgo"); if(g==="info") return tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); if(g==="channel") return tg?.openTelegramLink?.("https://t.me/noutgo_uz"); if(g==="site") return tg?.openLink ? tg.openLink("https://noutgo.uz") : window.open("https://noutgo.uz","_blank"); if(g==="call"){ try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"+998200362003").replace(/\s/g,"")); }catch(x){} return toast("📞 Raqam nusxalandi"); } }
+  if(d.go){ $("sb")?.remove(); const g=d.go; if(g==="admin") return tg?.openTelegramLink?.("https://t.me/noutgo"); if(g==="info") return tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); if(g==="channel") return tg?.openTelegramLink?.("https://t.me/noutgo_uz"); if(g==="insta") return tg?.openLink ? tg.openLink("https://www.instagram.com/noutgo.uz/") : window.open("https://www.instagram.com/noutgo.uz/","_blank"); if(g==="site") return tg?.openLink ? tg.openLink("https://noutgo.uz") : window.open("https://noutgo.uz","_blank"); if(g==="call"){ try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"+998200362003").replace(/\s/g,"")); }catch(x){} return toast("📞 Raqam nusxalandi"); } }
   if("sharelink" in d){ if(tg?.shareMessage && tg.isVersionAtLeast?.("8.0")) return share("ref"); if(tg?.switchInlineQuery && tg.isVersionAtLeast?.("6.7")) return tg.switchInlineQuery("ref",["users","groups"]); tg?.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent(S.ref?.link||"")}&text=${encodeURIComponent(`noutgo'dan noutbuk oling — ${so(S.ref?.bonus||100000)} so'm chegirma bilan`)}`); return; }
   if(d.copy){ try{ await navigator.clipboard.writeText(d.copy); toast("Nusxalandi"); }catch(x){ toast(d.copy); } return; }
   if(d.dl){ S.form.delivery=d.dl; if(d.dl==="bts"){ loadOffices(); S.form.pay="deposit"; } else if(S.form.pay==="deposit") S.form.pay="full"; return render(); }

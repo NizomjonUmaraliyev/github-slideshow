@@ -24,7 +24,8 @@ const MENU = ["💻 Katalog", "🔎 Byudjet bo'yicha", "📦 Buyurtmalarim", "�
 const LEGACY = ["/on", "/off", "/status", "/info", "/address", "/emergency", "/location", "/help"];
 const ACTIVE = ["await_pay", "checking", "rejected", "reserved", "paid", "ready", "shipped"];
 const INFO_POST = "https://t.me/noutgo_uz/1669";
-const PAGES = "https://nizomjonumaraliyev.github.io/github-slideshow";
+const PAGES = "https://noutgo.uz/app"; // Mini App + its assets, served through the noutgo.uz website
+const INSTAGRAM = "https://www.instagram.com/noutgo.uz/";
 const FX = { party: "5046509860389126442", fire: "5104841245755180586", like: "5107584321108051014", heart: "5159385139981059251" };
 const ST: Record<string, string> = { await_pay: "⏳ to'lov kutilmoqda", checking: "🔎 chek tekshirilmoqda", reserved: "🔒 band qilingan", paid: "✅ to'landi", ready: "📦 olib ketishga tayyor", shipped: "🚚 yo'lda", delivered: "📬 yetkazildi", received: "🎉 qabul qilindi", cancelled: "❌ bekor qilingan", expired: "⌛ muddati o'tgan", rejected: "⚠️ to'lov topilmadi" };
 
@@ -925,9 +926,9 @@ async function onTesterMessage(m: any, t: Tester) {
     const bb: any = b ?? { main_c: 0, welcome_c: 0 };
     return send(chat, `💰 <b>Keshbek balansingiz</b>\nKeshbek: <b>${usd(bb.main_c)}$</b>\n🎁 Bonus: <b>${usd(bb.welcome_c)}$</b> (faqat noutbukka)\n\nHar bir noutbukdan ${await num("cb_rate_pct", 2)}% keshbek. Ishlatish, sovg'a qilish va oldingi xaridni qo'shish — ilovada.`, { reply_markup: { inline_keyboard: await appRow("💰 Keshbek bo'limi", "#cb") } });
   }
-  if (cmd === "/dokon") { const row = await appRow("💻 Katalogni ochish"); return send(chat, row.length ? "💻 noutgo ilovasi — barcha noutbuklar, solishtirish va buyurtma.\n🌐 Sayt: noutgo.uz" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
+  if (cmd === "/dokon") { const row = await appRow("💻 Katalogni ochish"); return send(chat, row.length ? "💻 noutgo_uz ilovasi — barcha noutbuklar, solishtirish va buyurtma.\n🌐 Sayt: noutgo.uz · 📷 instagram.com/noutgo.uz" : "Ilova hozircha mavjud emas.", row.length ? { reply_markup: { inline_keyboard: row } } : {}); }
   if (cmd === "/savol") { s.step = { t: "ask" }; await setSession(from.id, s); return send(chat, `✍️ <b>Savolingizni yozing</b> — matn, rasm yoki ovozli xabar.\nUni asosiy adminga yetkazaman.\n\n📞 Shoshilinch bo'lsa: ${PHONE}`, { reply_markup: { keyboard: [[{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } }); }
-  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/buyurtmalar — buyurtmalarim\n/keshbek — bonus balansi\n\nSavol bo'lsa shu yerga yozing yoki: 📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>`);
+  if (cmd === "/yordam") return send(chat, `ℹ️ <b>noutgo_uz bot — yordam</b>\n\n/katalog — sotuvdagi noutbuklar\n/buyurtmalar — buyurtmalarim\n/keshbek — bonus balansi\n\nSavol bo'lsa shu yerga yozing yoki: 📞 ${PHONE} · @noutgo\nℹ️ <a href="${INFO_POST}">To'lov va yetkazish tartibi</a>\n🌐 <a href="https://noutgo.uz">noutgo.uz</a> · 📷 <a href="${INSTAGRAM}">Instagram</a>`, { link_preview_options: { is_disabled: true } });
   if (text === "💻 Katalog") return showCatalog(chat);
   if (text === "🔎 Byudjet bo'yicha") return budget(chat);
   if (text === "📦 Buyurtmalarim") return myOrders(chat, from.id);
@@ -1193,7 +1194,7 @@ Deno.serve(async (req) => {
     if (url.searchParams.get("profile")) {
       const r = [
         await tg("setMyShortDescription", { short_description: "Noutbuk tanlang, solishtiring va buyurtma bering — BTS yoki Toshkentda olib ketish. noutgo.uz" }),
-        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n🌐 noutgo.uz\n📞 +998 20 036 20 03" }),
+        await tg("setMyDescription", { description: "noutgo rasmiy boti — premium b/u noutbuklar.\n\nBu yerda siz:\n💻 sotuvdagi noutbuklarni rasm, narx va holati bilan ko'rasiz\n⚖️ modellarni solishtirasiz, byudjet bo'yicha tanlaysiz\n🛒 buyurtma berasiz: BTS — butun O'zbekiston, yoki Toshkentda olib ketish\n💳 kartaga to'laysiz, holat va BTS trek raqamini kuzatasiz\n✍️ adminga savol yuborasiz\n🎁 do'st taklif qilib, pul mukofoti olasiz\n\n🛡 2 hafta kafolat · original zaryadka\n🌐 noutgo.uz · 📷 instagram.com/noutgo.uz\n📞 +998 20 036 20 03" }),
         await tg("setMySettings", { supports_inline_queries: true, inline_query_placeholder: "do'stga taklifnoma" }),
       ];
       return Response.json(r);
@@ -1212,7 +1213,7 @@ Deno.serve(async (req) => {
     if (READ.includes(method)) return Response.json(await tg(method, body));
     if (method === "ensureProfitTopic") return Response.json({ ok: true, topic: await ensureProfitTopic() });
     if (["setChatDescription", "setChatTitle"].includes(method) && own.includes(Number(body.chat_id))) return Response.json(await tg(method, body));
-    if (method === "setChatPhoto" && Number(body.chat_id) === g?.id && /^https:\/\/raw\.githubusercontent\.com\/NizomjonUmaraliyev\//.test(body.photo_url ?? "")) {
+    if (method === "setChatPhoto" && Number(body.chat_id) === g?.id && /^https:\/\/noutgo\.uz\/app\/assets\//.test(body.photo_url ?? "")) {
       const img = await (await fetch(body.photo_url)).blob();
       const fd = new FormData(); fd.append("chat_id", String(g!.id)); fd.append("photo", img, "photo.png");
       return Response.json(await (await fetch(`https://api.telegram.org/bot${BOT}/setChatPhoto`, { method: "POST", body: fd })).json());

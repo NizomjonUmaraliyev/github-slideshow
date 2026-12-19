@@ -417,7 +417,7 @@ Deno.serve(async (req) => {
     // Rendered once per worker and reused — this public endpoint must stay cheap.
     if (refcardCache && Date.now() - refcardCache.at < 6 * 3600e3) return new Response(refcardCache.jpg, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400", ...CORS } });
     const [bg, lg] = await Promise.all([
-      fetch("https://nizomjonumaraliyev.github.io/github-slideshow/assets/ref-bg.png").then((r) => r.arrayBuffer()),
+      fetch("https://noutgo.uz/app/assets/ref-bg.png").then((r) => r.arrayBuffer()),
       db.from("branding_assets").select("b64").eq("name", "original").maybeSingle(),
     ]);
     const card = await Image.decode(new Uint8Array(bg));
@@ -471,7 +471,7 @@ Deno.serve(async (req) => {
         return json({ user: { id: user.id, first_name: user.first_name, last_name: user.last_name ?? "", phone: cu?.phone ?? null }, info_post: INFO_POST, role: r, rate: await num("usd_rate", 12000), live: (await setting("shop_live", "0")) === "1", deposit: await num("deposit_uzs", 300000), discount: await friendDiscount(user.id), pickup: { address: await setting("address_text"), phone: PHONE, lat: loc?.latitude, lng: loc?.longitude } });
       }
       case "prep": { // prepared message for Telegram.WebApp.shareMessage
-        const PAGES = "https://nizomjonumaraliyev.github.io/github-slideshow";
+        const PAGES = "https://noutgo.uz/app";
         let result: any;
         if (body.kind === "ref") {
           const ref = await referral(user);

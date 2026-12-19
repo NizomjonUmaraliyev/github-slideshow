@@ -43,7 +43,7 @@ async function autoHtml() {
   else h += `<p>Hozir sotuvda noutbuk yo‘q — yangilari tez orada.</p>`;
   // Accessories fold away (Bot API rich messages: <details> = RichBlockDetails, closed by default).
   if (acc.length) h += `<details><summary><b>Aksessuarlar (${acc.length})</b></summary><table bordered striped><tr><th>Mahsulot</th><th>Narx</th></tr>${rowsA}</table></details>`;
-  h += `<p>📞 ${PHONE} · <a href="https://t.me/noutgo">@noutgo</a> · <a href="https://noutgo.uz">noutgo.uz</a><br><a href="https://t.me/noutgo_uz">@noutgo_uz</a> — ${SLOGAN}</p>`;
+  h += `<p>📞 ${PHONE} · <a href="https://t.me/noutgo">@noutgo</a> · <a href="https://noutgo.uz">noutgo.uz</a> · <a href="https://www.instagram.com/noutgo.uz/">Instagram</a><br><a href="https://t.me/noutgo_uz">@noutgo_uz</a> — ${SLOGAN}</p>`;
   return h;
 }
 
