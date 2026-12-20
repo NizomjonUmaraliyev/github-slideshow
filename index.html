@@ -91,6 +91,17 @@ button{font:inherit;color:inherit;cursor:pointer}button:active{transform:scale(.
 .seg button{border:0;border-radius:9px;padding:10px;background:transparent;font-weight:600}.seg button.on{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .opt{display:block;width:100%;text-align:left;border:1.5px solid transparent;background:var(--soft);border-radius:14px;padding:12px 14px;margin-bottom:8px}.opt b{display:block;font-size:14.5px}.opt span{color:var(--muted);font-size:12.5px;line-height:1.4}
 .opt.on{border-color:var(--btn);background:color-mix(in srgb,var(--btn) 8%,var(--bg))}
+/* checkout: cart lines + radio cards */
+.cart{padding:0;overflow:hidden}.cart-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}.cart-h h2{margin:0;display:flex;align-items:center;gap:8px;font-size:16px}.cart-h h2 i{font-style:normal;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--muted)}.cart-h span{color:var(--muted);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cl{display:flex;gap:12px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}.cart-h+.cl{border-top:0}
+.cl img,.cl .cph{width:48px;height:48px;flex:none;border-radius:12px;object-fit:cover;background:var(--panel);border:1px solid var(--line)}
+.cl>div{flex:1;min-width:0}.cl b{display:block;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cl small{display:block;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cl em{font-style:normal;font-weight:700;font-size:14px;font-variant-numeric:tabular-nums;flex:none}
+.cl .x{width:32px;height:32px;flex:none;border:0;border-radius:50%;background:var(--soft);color:var(--muted);display:grid;place-items:center;padding:0}.cl .x svg{width:14px;height:14px}
+.opt.rd{display:flex;gap:12px;align-items:flex-start}.opt.rd .dot{width:18px;height:18px;flex:none;margin-top:2px;border-radius:50%;border:1.6px solid color-mix(in srgb,var(--muted) 60%,transparent);display:grid;place-items:center}
+.opt.rd.on .dot{border-color:var(--btn)}.opt.rd.on .dot::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--btn)}
+.opt .ob{flex:1;min-width:0;color:var(--fg);font-size:inherit;line-height:inherit}.opt .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;color:var(--fg);font-size:inherit;margin-bottom:2px}.opt .r b{min-width:0}.opt .r em{font-style:normal;font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;flex:none}
+.opt:focus-visible,.cl .x:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 .sum{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;font-variant-numeric:tabular-nums;font-size:14px}.sum .t{font-weight:800;font-size:17px;border-top:1px solid var(--line);padding-top:10px}
 textarea{width:100%;border:0;background:var(--soft);color:var(--fg);border-radius:12px;padding:11px 13px;font:inherit;min-height:76px;outline:none}
 /* payment */
@@ -397,22 +408,30 @@ function checkout(){
   const cities = f.region ? uniq(O.filter(o=>o.region===f.region).map(o=>o.city)).sort((a,b)=>a.localeCompare(b)) : [];
   const offs = f.city ? O.filter(o=>o.region===f.region && o.city===f.city) : [];
   const dep = S.me?.deposit||300000;
-  return `<div class="sect"><h2>Buyurtma</h2><p style="margin:0;color:var(--muted)">${esc(p.model)} — ${money(p)}</p></div>
-  <div class="sect"><h3>Qanday olasiz</h3><div class="seg"><button data-dl="pickup" class="${f.delivery==="pickup"?"on":""}">🏠 Olib ketish</button><button data-dl="bts" class="${f.delivery==="bts"?"on":""}">🚚 BTS</button></div>
+  const ro = (on, attr, title, desc, right="") => `<button class="opt rd ${on?"on":""}" ${attr} role="radio" aria-checked="${on}"><span class="dot"></span><span class="ob"><span class="r"><b>${title}</b>${right?`<em>${right}</em>`:""}</span><span>${desc}</span></span></button>`;
+  const th = x => (x.thumbs||x.photos||[])[0];
+  const line = (x, name, sub, extra="") => `<div class="cl">${th(x)?`<img src="${esc(th(x))}" alt="" decoding="async">`:`<span class="cph"></span>`}<div><b>${esc(name)}</b>${sub?`<small>${esc(sub)}</small>`:""}</div><em>${money(x)}</em>${extra}</div>`;
+  const n = 1+c.acc.length;
+  return `<div class="sect cart"><div class="cart-h"><h2>Buyurtma <i>${n} ta</i></h2><span>≈ ${so(c.base+c.accUzs)} so'm</span></div>
+   ${(([nm, spec]) => line(p, nm.replace(/^Microsoft /,""), [spec&&spec.replace(/\s*\|\s*/g," · "), p.cond&&`Holati: ${p.cond}`].filter(Boolean).join(" · ")))(String(p.model).split(" — "))}
+   ${c.acc.map(a=>line(a, accName(a.model), "Aksessuar", `<button class="x" data-acc="${esc(a.sku)}" aria-label="${esc(accName(a.model))} — olib tashlash"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`)).join("")}</div>
+  <div class="sect"><h3>Qanday olasiz</h3><div role="radiogroup" aria-label="Qanday olasiz">
+   ${ro(f.delivery==="pickup", 'data-dl="pickup"', "🏠 Olib ketish", "Toshkentda, noutbukni joyida tekshirib olasiz", "bepul")}
+   ${ro(f.delivery==="bts", 'data-dl="bts"', "🚚 BTS orqali", "Oʻzbekiston boʻylab · 1–3 kun", c.dfee?`≈ ${so(c.dfee)} so'm`:"filialga qarab")}</div>
   ${f.delivery==="pickup" ? `
    <div class="msg" style="margin-top:0">📍 <b>${esc(pk.address||"Toshkent, Yunusobod 15-mavze, Mirzoobod ko'chasi, 13-uy")}</b><br>📞 ${esc(pk.phone||"+998 20 036 20 03")}<br>🕒 Har kuni, oldindan kelishilgan vaqtda — biz uydan ishlaymiz.<br>⚠️ Kelishdan oldin, albatta, qo'ng'iroq qiling.<br>🔍 Noutbukni joyida to'liq tekshirib olasiz.
     <div class="row2" style="margin-top:8px">${pk.lat?`<button class="ghost" data-map>🗺 Xaritada ochish</button>`:""}<button class="ghost" data-call>📞 Qo'ng'iroq</button></div></div>
-   <h3 style="margin-top:12px">To'lov usuli</h3>
-   <button class="opt ${f.pay==="full"?"on":""}" data-pay="full"><b>💳 Hozir to'liq to'lash</b><span>Noutbuk siz uchun band qilinadi va tayyorlab turiladi.</span></button>
-   <button class="opt ${f.pay==="deposit"?"on":""}" data-pay="deposit"><b>🔒 Band qilish — ${so(dep)} so'm</b><span>Sotib olishga aniq qaror qilgan bo'lsangiz, qisman to'lov qiling: noutbuk boshqaga sotilmaydi. Qolganini ko'rib, olib ketishda to'laysiz.</span></button>
-   <button class="opt ${f.pay==="later"?"on":""}" data-pay="later"><b>🤝 Ko'rib, keyin to'lash</b><span>Kelib tekshirasiz, yoqsa joyida to'laysiz. Noutbuk faqat 3 soatga band qilinadi.</span></button>`
+   <h3 style="margin-top:12px">To'lov usuli</h3><div role="radiogroup" aria-label="To'lov usuli">
+   ${ro(f.pay==="full", 'data-pay="full"', `💳 Hozir to'liq to'lash`, `Noutbuk siz uchun band qilinadi va tayyorlab turiladi.`)}
+   ${ro(f.pay==="deposit", 'data-pay="deposit"', `🔒 Band qilish — ${so(dep)} so'm`, `Sotib olishga aniq qaror qilgan bo'lsangiz, qisman to'lov qiling: noutbuk boshqaga sotilmaydi. Qolganini ko'rib, olib ketishda to'laysiz.`)}
+   ${ro(f.pay==="later", 'data-pay="later"', `🤝 Ko'rib, keyin to'lash`, `Kelib tekshirasiz, yoqsa joyida to'laysiz. Noutbuk faqat 3 soatga band qilinadi.`)}</div>`
   : `<div class="field"><label for="region">Viloyat</label><select id="region"><option value="">— tanlang —</option>${REG.map(r=>`<option ${r===f.region?"selected":""}>${r}</option>`).join("")}</select></div>
    ${f.region?`<div class="field"><label for="city">Shahar / tuman</label><select id="city"><option value="">— tanlang —</option>${cities.map(x=>`<option ${x===f.city?"selected":""}>${esc(x)}</option>`).join("")}</select></div>`:""}
    ${f.city?`<div class="field"><label for="office">BTS filiali</label><select id="office"><option value="">— tanlang —</option>${offs.map(o=>`<option value="${o.code}" ${o.code===f.office?"selected":""}>${esc(o.name)} — ${esc(o.address)}</option>`).join("")}</select></div>`:""}
    ${c.office?`<div class="msg" style="margin-top:0">🏢 <b>${esc(c.office.name)}</b> (${esc(c.office.code)})<br>${esc(c.office.address)}<br>🕒 ${esc(c.office.hours||"")}<br>🚚 ≈ ${so(c.dfee)} so'm · 1–3 kun</div>`:(S.offices?"":`<p style="color:var(--muted)">Filiallar yuklanmoqda…</p>`)}
-   <h3 style="margin-top:12px">To'lov usuli</h3>
-   <button class="opt ${f.pay==="deposit"?"on":""}" data-pay="deposit"><b>🔒 Oldindan qisman — ${so(dep)} so'm</b><span>Noutbukni BTS'ga topshirib, chekini yuboramiz. BTS ilovasida qabul qilinganini tekshirgach, qolganini to'laysiz.</span></button>
-   <button class="opt ${f.pay==="full"?"on":""}" data-pay="full"><b>💳 Hozir to'liq to'lash</b><span>Barcha summani birdaniga o'tkazasiz.</span></button>`}
+   <h3 style="margin-top:12px">To'lov usuli</h3><div role="radiogroup" aria-label="To'lov usuli">
+   ${ro(f.pay==="deposit", 'data-pay="deposit"', `🔒 Oldindan qisman — ${so(dep)} so'm`, `Noutbukni BTS'ga topshirib, chekini yuboramiz. BTS ilovasida qabul qilinganini tekshirgach, qolganini to'laysiz.`)}
+   ${ro(f.pay==="full", 'data-pay="full"', `💳 Hozir to'liq to'lash`, `Barcha summani birdaniga o'tkazasiz.`)}</div>`}
    <button class="ghost" data-info style="width:100%;margin-top:4px">ℹ️ To'lov va yetkazish tartibi</button></div>
   <div class="sect"><h3>Qabul qiluvchi</h3><button class="ghost" data-autofill style="width:100%;margin-bottom:10px">👤 Telegram profilimdan to'ldirish</button><div class="field"><label for="nm">Ism</label><input id="nm" value="${esc(f.name)}" autocomplete="name"></div><div class="field"><label for="ph">Telefon</label><input id="ph" inputmode="tel" value="${esc(f.phone)}" placeholder="+998 90 123 45 67" autocomplete="tel"></div></div>
   ${addonsSect()}
