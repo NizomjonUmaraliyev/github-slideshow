@@ -117,7 +117,7 @@ async function describeMsg(m: any, who = "customer"): Promise<string> {
   }
   if (o && (o.type === "user" || o.type === "hidden_user" || o.type === "chat")) {
     const raw = m.text ?? cap;
-    const hit = raw.length >= 80 ? await matchPostByText(raw) : [];
+    const hit = raw.length >= 80 ? await narrowByPrice(await matchPostByText(raw), raw) : [];
     if (hit.length) return `[${who} forwarded a copy of a noutgo post from someone] ${(await Promise.all(hit.map((id) => postNote(id, "", "it is")))).join(" ")}`;
     const body = flat(raw);
     if (body) return `[${who} forwarded a message from someone else] ${body.slice(0, 600)}`;
@@ -129,7 +129,7 @@ async function describeMsg(m: any, who = "customer"): Promise<string> {
   // forward_origin: recognise it by its text (the channel_posts log keeps every post's current text).
   const body = cap || (o ? text : "");
   if (body.length >= 80) {
-    const hit = await matchPostByText(body);
+    const hit = await narrowByPrice(await matchPostByText(body), body);
     if (hit.length) {
       const notes = await Promise.all(hit.map((id) => postNote(id, "", `${who} sent a copy of`)));
       const key = `${m.chat?.id}:copy:${hit.join(",")}`;
@@ -139,6 +139,19 @@ async function describeMsg(m: any, who = "customer"): Promise<string> {
     }
   }
   return describe(m);
+}
+
+// Two listings of the same model share almost every word; the caption's own "Narxi: 290$" line tells them apart.
+export function captionPriceUsd(text: string): number | null {
+  const m = text.match(/Narxi:\s*(\d[\d\s]*)\s*\$/i);
+  return m ? Number(m[1].replace(/\s/g, "")) : null;
+}
+async function narrowByPrice(hit: number[], text: string): Promise<number[]> {
+  const usd = captionPriceUsd(text);
+  if (hit.length < 2 || !usd) return hit;
+  const same: number[] = [];
+  for (const id of hit) if ((await productForPost(id)).some((p: any) => Number(p.price_usd) === usd)) same.push(id);
+  return same.length === 1 ? same : hit;
 }
 
 // Word overlap between a customer's text and the noutgo channel posts; the best post(s) when the match is clear.
@@ -284,7 +297,7 @@ function cyrWord(w: string): string {
   return /^[A-Z]/.test(w) ? c.charAt(0).toUpperCase() + c.slice(1) : c;
 }
 export function toUzCyr(text: string): string {
-  return text.split(/(https?:\/\/\S+|t\.me\/\S+|@\w+|\bP\d{3,5}\b)/).map((part, i) => i % 2 ? part
+  return text.split(/(https?:\/\/\S+|t\.me\/\S+|@\w+|\bP\d{3,5}\b|\bnoutgo[._]uz\b)/i).map((part, i) => i % 2 ? part
     : part.replace(/[A-Za-z]+(?:['ʻ‘’`][A-Za-z]+)*['ʻ‘’`]?/g, cyrWord)).join("");
 }
 // END-HELPERS
@@ -491,6 +504,7 @@ async function askClaude(chatId: number, override?: { role: string; content: str
 async function callClaude(system: string, msgs: { role: string; content: string }[]): Promise<string> {
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
+    signal: AbortSignal.timeout(25_000),
     headers: { "x-api-key": ANTHROPIC_API_KEY, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL, max_tokens: 1000, system, messages: msgs }),
   });
@@ -506,19 +520,22 @@ async function callGemini(system: string, msgs: { role: string; content: string 
   let lastErr: unknown = null;
   for (let i = 0; i < models.length; i++) {
     try {
-      return await callGeminiModel(models[i], system, msgs);
+      return await callGeminiModel(models[i], system, msgs, i < 2 ? 30_000 : 25_000);
     } catch (e) {
       lastErr = e;
       console.error(`gemini ${models[i]} attempt ${i + 1} failed`, String(e).slice(0, 200));
+      // Overloaded (503/429) or too slow: retrying the same model rarely helps — go straight to the fallback model.
+      if (i === 0 && /\b(503|429)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|TimeoutError/.test(String(e))) i++;
       await sleep(1500);
     }
   }
   throw lastErr;
 }
 
-async function callGeminiModel(model: string, system: string, msgs: { role: string; content: string }[]): Promise<string> {
+async function callGeminiModel(model: string, system: string, msgs: { role: string; content: string }[], ms: number): Promise<string> {
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: "POST",
+    signal: AbortSignal.timeout(ms),
     headers: { "x-goog-api-key": GEMINI_API_KEY, "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
