@@ -7,6 +7,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { ctx, route, adminGroup, forget as forgetGroup, TOPICS, ADMIN as OWNER_ID } from "./_admin_route.ts";
 import { parseAsk, searchRows, report, HELP as PROFIT_HELP, type Sheet } from "./_profit.ts";
+import { latePayable, claimLate, LATE_PAY_HOURS } from "./_late_pay.ts";
 
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -595,13 +596,16 @@ async function readReceipt(fileId: string, mime: string) {
 async function onReceipt(chat: number, from: any, m: any, orderId: number) {
   const { data: o } = await db.from("orders").select("*").eq("id", orderId).maybeSingle();
   const balance = !!o && Number(o.paid_uzs) > 0 && due(o) > 0 && ["paid", "reserved", "ready", "shipped", "delivered"].includes(o.state);
-  if (!o || o.user_id !== from.id || !(["await_pay", "rejected"].includes(o.state) || balance)) return send(chat, "Bu buyurtma uchun chek kutilmayapti.");
+  const late = !!o && !balance && latePayable(o);
+  if (!o || o.user_id !== from.id || !(["await_pay", "rejected"].includes(o.state) || balance || late)) return send(chat, "Bu buyurtma uchun chek kutilmayapti.");
+  if (late && !(await claimLate(db, o))) return send(chat, "😔 Kechirasiz, bu noutbuk endi band yoki sotilgan. To'lovingiz bo'yicha @noutgo ga yozing — albatta hal qilamiz.");
+  const unclaim = () => late ? db.from("orders").update({ state: "expired", updated_at: o.updated_at }).eq("id", o.id).eq("state", "checking") : null;
   const expect = balance ? due(o) : o.pay_mode === "deposit" ? Number(o.deposit_uzs) : Number(o.total_uzs);
   const photo = m.photo ? m.photo[m.photo.length - 1] : null, doc = m.document ?? null;
   const fileId = photo?.file_id ?? doc?.file_id, uniq = photo?.file_unique_id ?? doc?.file_unique_id;
   const mime = photo ? "image/jpeg" : (doc?.mime_type ?? "application/pdf");
   const dup = await db.from("payments").insert({ order_id: o.id, amount_uzs: expect, receipt_file_id: fileId, receipt_hash: uniq }).select("id").single();
-  if (dup.error) return send(chat, "⚠️ Bu chek avval yuborilgan. Iltimos, shu to'lovning o'z chekini yuboring.");
+  if (dup.error) { await unclaim(); return send(chat, "⚠️ Bu chek avval yuborilgan. Iltimos, shu to'lovning o'z chekini yuboring."); }
   await send(chat, "🔎 Chekni tekshiryapman…");
   const res = await readReceipt(fileId, mime);
   const card = (await setting("payment_card")).replace(/\D/g, "");
@@ -609,7 +613,7 @@ async function onReceipt(chat: number, from: any, m: any, orderId: number) {
   const cardOk = res?.receiver_last4 && card ? card.endsWith(String(res.receiver_last4)) : null;
   if (res?.txn_id) {
     const { data: same } = await db.from("payments").select("id").neq("id", dup.data.id).contains("check_result", { txn_id: res.txn_id }).limit(1);
-    if (same?.length) { await db.from("payments").update({ state: "duplicate", check_result: res }).eq("id", dup.data.id); return send(chat, "⚠️ Bu tranzaksiya avval ishlatilgan. Admin bilan bog'laning: @noutgo"); }
+    if (same?.length) { await db.from("payments").update({ state: "duplicate", check_result: res }).eq("id", dup.data.id); await unclaim(); return send(chat, "⚠️ Bu tranzaksiya avval ishlatilgan. Admin bilan bog'laning: @noutgo"); }
   }
   await db.from("payments").update({ check_result: res }).eq("id", dup.data.id);
   if (!balance) await db.from("orders").update({ state: "checking", updated_at: new Date().toISOString() }).eq("id", o.id);
@@ -618,7 +622,7 @@ async function onReceipt(chat: number, from: any, m: any, orderId: number) {
   await send(chat, amountOk === false ? `⚠️ Chekdagi summa (${som(Number(res.amount_uzs))} so'm) kutilgan summadan farq qiladi (${som(expect)} so'm). Admin tekshiradi.` : "✅ Chek qabul qilindi. Admin to'lov tushganini tasdiqlashi bilan sizga xabar beraman (odatda 5–15 daqiqa).");
   await tg(photo ? "sendPhoto" : "sendDocument", {
     chat_id: ADMIN, [photo ? "photo" : "document"]: fileId, parse_mode: "HTML",
-    caption: `🧾 <b>Chek — #${o.number}</b>${o.is_test ? " (test)" : ""}\n${balance ? "Qolgan to'lov" : o.pay_mode === "deposit" ? "Oldindan to'lov" : "To'liq to'lov"}: <b>${som(expect)} so'm</b>\nSumma: ${mark(amountOk)}${res?.amount_uzs ? ` (${som(Number(res.amount_uzs))})` : ""}\nKarta: ${mark(cardOk)}${res?.receiver_last4 ? ` (…${esc(res.receiver_last4)})` : ""}\n\nBank ilovangizda pul tushganini tekshirib, tasdiqlang.`,
+    caption: `🧾 <b>Chek — #${o.number}</b>${o.is_test ? " (test)" : ""}\n${balance ? "Qolgan to'lov" : o.pay_mode === "deposit" ? "Oldindan to'lov" : "To'liq to'lov"}: <b>${som(expect)} so'm</b>\nSumma: ${mark(amountOk)}${res?.amount_uzs ? ` (${som(Number(res.amount_uzs))})` : ""}\nKarta: ${mark(cardOk)}${res?.receiver_last4 ? ` (…${esc(res.receiver_last4)})` : ""}${late ? "\n⌛ Band qilish muddati o'tgandan keyin to'langan — noutbuk yana shu buyurtmaga band qilindi." : ""}\n\nBank ilovangizda pul tushganini tekshirib, tasdiqlang.`,
     reply_markup: { inline_keyboard: [[{ text: "✅ To'lovni tasdiqlash", callback_data: `pok:${o.id}`, style: "success" }, { text: "❌ Rad etish", callback_data: `pno:${o.id}`, style: "danger" }]] },
   });
 }
@@ -685,11 +689,12 @@ async function adminOrderCard(chat: number, id: number) {
 
 // ------------------------------------------------------------------ lists
 async function myOrders(chat: number, uid: number) {
-  const { data } = await db.from("orders").select("id,number,state,total_uzs,paid_uzs,is_test,track_number,delivery,products(model)").eq("user_id", uid).order("id", { ascending: false }).limit(5);
+  const { data } = await db.from("orders").select("id,number,state,total_uzs,paid_uzs,pay_mode,updated_at,is_test,track_number,delivery,products(model)").eq("user_id", uid).order("id", { ascending: false }).limit(5);
   if (!data?.length) return send(chat, "📦 Hozircha buyurtma yo'q.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const kb: any[] = [];
   for (const o of data as any[]) {
     if (["await_pay", "rejected"].includes(o.state)) kb.push([{ text: `💳 #${o.number}: to'lov chekini yuborish`, callback_data: `paid:${o.id}` }]);
+    else if (latePayable(o)) kb.push([{ text: `💳 #${o.number}: to'lagan edim — chek yuborish`, callback_data: `paid:${o.id}` }]);
     else if (Number(o.paid_uzs) > 0 && due(o) > 0 && ["paid", "shipped", "delivered"].includes(o.state) && o.delivery === "bts") kb.push([{ text: `💳 #${o.number}: qolgan ${som(due(o))} so'm`, callback_data: `paid:${o.id}`, style: "primary" }]);
     if (["shipped", "delivered"].includes(o.state)) kb.push([{ text: `✅ #${o.number}: qabul qildim`, callback_data: `rcv:${o.id}`, style: "success" }]);
   }
@@ -1004,9 +1009,9 @@ async function onCallback(q: any) {
       return askPayMode(chat, true);
     }
     case "paid": {
-      const { data: o } = await db.from("orders").select("id,user_id,state,total_uzs,paid_uzs").eq("id", Number(a)).maybeSingle();
+      const { data: o } = await db.from("orders").select("id,user_id,state,total_uzs,paid_uzs,pay_mode,updated_at").eq("id", Number(a)).maybeSingle();
       const bal = o && Number(o.paid_uzs) > 0 && due(o) > 0 && ["paid", "reserved", "ready", "shipped", "delivered"].includes(o.state);
-      if (!o || o.user_id !== from.id || !(["await_pay", "rejected"].includes(o.state) || bal)) return send(chat, "Bu buyurtma uchun chek kutilmayapti.");
+      if (!o || o.user_id !== from.id || !(["await_pay", "rejected"].includes(o.state) || bal || latePayable(o))) return send(chat, "Bu buyurtma uchun chek kutilmayapti.");
       const s = await session(from.id); s.step = { t: "receipt", order: o.id }; await setSession(from.id, s); return send(chat, bal ? `📎 Qolgan <b>${som(due(o))} so'm</b> to'lov chekini (skrinshot yoki PDF) shu yerga yuboring.` : "📎 To'lov chekini (skrinshot yoki PDF) shu yerga yuboring.");
     }
     case "can": {
@@ -1167,7 +1172,12 @@ async function expireOrders() {
   const a = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "await_pay").lt("reserved_until", now).select("id,number,user_id");
   const b = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "reserved").eq("pay_mode", "on_pickup").lt("reserved_until", now).select("id,number,user_id");
   const c = await db.from("orders").update({ state: "expired", updated_at: now }).eq("state", "rejected").lt("reserved_until", now).select("id,number,user_id");
-  for (const o of [...(a.data ?? []), ...(b.data ?? []), ...(c.data ?? [])] as any[]) { await send(o.user_id, `⌛ #${o.number}: band qilish muddati tugadi. Noutbuk yana sotuvda — kerak bo'lsa, qaytadan buyurtma bering.`); await send(ADMIN, `⌛ #${o.number} muddati o'tdi.`); }
+  for (const o of [...(a.data ?? []), ...(c.data ?? [])] as any[]) {
+    await send(o.user_id, `⌛ #${o.number}: band qilish muddati tugadi, noutbuk yana sotuvda.\nAgar to'lovni qilgan bo'lsangiz — chekni ${LATE_PAY_HOURS} soat ichida yuboring: noutbuk hali bo'sh bo'lsa, buyurtmangiz davom etadi. Kerak bo'lsa, qaytadan buyurtma ham berishingiz mumkin.`,
+      { reply_markup: { inline_keyboard: [[{ text: "💳 To'lagan edim — chek yuborish", callback_data: `paid:${o.id}` }]] } });
+    await send(ADMIN, `⌛ #${o.number} muddati o'tdi.`);
+  }
+  for (const o of (b.data ?? []) as any[]) { await send(o.user_id, `⌛ #${o.number}: band qilish muddati tugadi. Noutbuk yana sotuvda — kerak bo'lsa, qaytadan buyurtma bering.`); await send(ADMIN, `⌛ #${o.number} muddati o'tdi.`); }
 }
 
 // ------------------------------------------------------------------ entry

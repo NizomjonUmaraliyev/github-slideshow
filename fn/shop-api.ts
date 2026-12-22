@@ -3,6 +3,7 @@
 // Admin order actions are replayed through noutgo-hub so the bot and the app share one order lifecycle.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { route, adminGroup, topicFor } from "./_admin_route.ts";
+import { latePayable, claimLate } from "./_late_pay.ts";
 import { Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -165,10 +166,12 @@ const decode = (b64: string) => Uint8Array.from(atob(String(b64)), (c) => c.char
 async function receipt(u: any, b: any) {
   const { data: o } = await db.from("orders").select("*").eq("id", b.order_id).eq("user_id", u.id).maybeSingle();
   const balance = !!o && Number(o.paid_uzs) > 0 && due(o) > 0 && ["paid", "reserved", "ready", "shipped", "delivered"].includes(o.state);
-  if (!o || !(["await_pay", "rejected"].includes(o.state) || balance)) return { error: "Bu buyurtma uchun chek kutilmayapti" };
+  const late = !!o && !balance && latePayable(o);
+  if (!o || !(["await_pay", "rejected"].includes(o.state) || balance || late)) return { error: "Bu buyurtma uchun chek kutilmayapti" };
   if (typeof b.data !== "string" || b.data.length > 11e6) return { error: "Fayl juda katta (8 MB gacha)" };
   const bin = decode(b.data);
   if (bin.length > 8e6) return { error: "Fayl juda katta" };
+  if (late && !(await claimLate(db, o))) return { error: "Kechirasiz, bu noutbuk endi band yoki sotilgan. @noutgo ga yozing — to'lovingiz bo'yicha yordam beramiz." };
   const expect = balance ? due(o) : o.pay_mode === "deposit" ? Number(o.deposit_uzs) : Number(o.total_uzs);
   const mime = String(b.mime || "image/jpeg");
   const res = await readReceipt(bin, mime);
@@ -176,10 +179,13 @@ async function receipt(u: any, b: any) {
   const amountOk = res?.amount_uzs != null ? Math.abs(Number(res.amount_uzs) - expect) < 1 : null;
   const cardOk = res?.receiver_last4 && card ? card.endsWith(String(res.receiver_last4)) : null;
   const mark = (v: boolean | null) => (v === true ? "✅ mos" : v === false ? "❌ mos emas" : "❔ aniqlanmadi");
-  const file = await upload(ADMIN, bin, mime, `🧾 <b>Chek — #${o.number}</b> (ilova${o.is_test ? ", test" : ""})\n${balance ? "Qolgan to'lov" : o.pay_mode === "deposit" ? "Oldindan to'lov" : "To'liq to'lov"}: <b>${som(expect)} so'm</b>\nSumma: ${mark(amountOk)}${res?.amount_uzs ? ` (${som(Number(res.amount_uzs))})` : ""}\nKarta: ${mark(cardOk)}\n\nBank ilovangizda pul tushganini tekshirib, tasdiqlang.`,
+  const file = await upload(ADMIN, bin, mime, `🧾 <b>Chek — #${o.number}</b> (ilova${o.is_test ? ", test" : ""})\n${balance ? "Qolgan to'lov" : o.pay_mode === "deposit" ? "Oldindan to'lov" : "To'liq to'lov"}: <b>${som(expect)} so'm</b>\nSumma: ${mark(amountOk)}${res?.amount_uzs ? ` (${som(Number(res.amount_uzs))})` : ""}\nKarta: ${mark(cardOk)}${late ? "\n⌛ Band qilish muddati o'tgandan keyin to'langan — noutbuk yana shu buyurtmaga band qilindi." : ""}\n\nBank ilovangizda pul tushganini tekshirib, tasdiqlang.`,
     { inline_keyboard: [[{ text: "✅ To'lovni tasdiqlash", callback_data: `pok:${o.id}`, style: "success" }, { text: "❌ Rad etish", callback_data: `pno:${o.id}`, style: "danger" }]] });
   const ins = await db.from("payments").insert({ order_id: o.id, amount_uzs: expect, receipt_file_id: file?.file_id, receipt_hash: file?.file_unique_id ?? crypto.randomUUID(), check_result: res });
-  if (ins.error) return { error: "Bu chek avval yuborilgan" };
+  if (ins.error) {
+    if (late) await db.from("orders").update({ state: "expired", updated_at: o.updated_at }).eq("id", o.id).eq("state", "checking");
+    return { error: "Bu chek avval yuborilgan" };
+  }
   if (!balance) await db.from("orders").update({ state: "checking", updated_at: new Date().toISOString() }).eq("id", o.id);
   await log("receipt", u.id, o.product_id, { number: o.number });
   return { ok: true, amountOk, cardOk };
@@ -518,7 +524,7 @@ Deno.serve(async (req) => {
       case "received": return json(await received(user, body));
       case "feedback": return json(await feedback(user, body));
       case "orders": {
-        const { data } = await db.from("orders").select("id,number,state,total_uzs,deposit_uzs,paid_uzs,pay_mode,delivery,region,bts_office,track_number,is_test,created_at,reserved_until,addons,cashback_c,products(model,sku)").eq("user_id", user.id).order("id", { ascending: false }).limit(10);
+        const { data } = await db.from("orders").select("id,number,state,total_uzs,deposit_uzs,paid_uzs,pay_mode,delivery,region,bts_office,track_number,is_test,created_at,updated_at,reserved_until,addons,cashback_c,products(model,sku)").eq("user_id", user.id).order("id", { ascending: false }).limit(10);
         const { data: fb } = await db.from("feedback").select("order_id").eq("user_id", user.id);
         const done = new Set((fb ?? []).map((x: any) => x.order_id));
         return json({ orders: (data ?? []).map((o: any) => ({ ...o, rated: done.has(o.id) })), card: await setting("payment_card"), holder: await setting("payment_card_name") });

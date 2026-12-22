@@ -265,6 +265,7 @@ function second(label, fn){
 function back(on, fn){ const b = tg?.BackButton; if (!b) return; if (back._fn) b.offClick(back._fn); back._fn=null; if (!on){ b.hide(); return; } back._fn=fn; b.onClick(fn); b.show(); }
 const ST = {await_pay:"⏳ to'lov kutilmoqda",checking:"🔎 chek tekshirilmoqda",reserved:"🔒 band qilingan",paid:"✅ to'landi",ready:"📦 olib ketishga tayyor",shipped:"🚚 yo'lda",delivered:"📬 yetkazildi",received:"🎉 qabul qilindi",cancelled:"❌ bekor qilingan",expired:"⌛ muddati o'tgan",rejected:"⚠️ to'lov topilmadi"};
 const badge = s => ["paid","ready","shipped","delivered","received"].includes(s) ? "ok" : ["cancelled","expired","rejected"].includes(s) ? "bad" : "warn";
+const latePay = o => o.state==="expired" && o.pay_mode!=="on_pickup" && !(Number(o.paid_uzs)>0) && o.updated_at && Date.now()-Date.parse(o.updated_at) < 24*3600e3;
 const PM = {full:"to'liq oldindan", deposit:"qisman oldindan", on_pickup:"olib ketishda"};
 
 /* ---------- animated stickers (Telegram's official animated emoji, rendered with Lottie) ---------- */
@@ -446,7 +447,7 @@ function pay(){
    ${o.mode==="deposit"?`<p style="margin:4px 0 0;color:var(--muted);font-size:12.5px">Qolgan ${so(o.total-o.pay_now)} so'm — ${o.delivery==="bts"?"BTS cheki kelgach, qabul qilinganini tekshirib":"olib ketishda, ko'rib bo'lgach"}.</p>`:""}
    ${o.mode==="balance"?`<div style="height:8px"></div>`:`<p style="margin:4px 0 12px;color:var(--muted);font-size:12.5px">Oxiridagi ${o.uniq} so'm — to'lovingizni tez topish uchun.</p>`}
    ${o.card?`<div class="cardno"><div><small>Karta</small><b>${esc(o.card)}</b><small>${esc(o.holder||"")}</small></div><button data-copy="${esc(o.card.replace(/\s/g,""))}">Nusxalash</button></div>`:`<div class="msg">💳 Karta raqamini admin tez orada bot orqali yuboradi.</div>`}
-   ${o.mode==="balance"?"":`<p style="margin:10px 0 0">⏳ Band qilingan: <b id="timer" style="color:var(--warn)">2:00:00</b></p>`}<button class="ghost" data-info style="width:100%;margin-top:10px">ℹ️ To'lov tartibi</button></div>
+   ${o.mode==="balance"?"":o.late?`<p style="margin:10px 0 0;color:var(--warn)">⌛ Band qilish muddati tugagan. Chekni yuborsangiz va noutbuk hali bo'sh bo'lsa, buyurtmangiz davom etadi.</p>`:`<p style="margin:10px 0 0">⏳ Band qilingan: <b id="timer" style="color:var(--warn)">2:00:00</b></p>`}<button class="ghost" data-info style="width:100%;margin-top:10px">ℹ️ To'lov tartibi</button></div>
   <div class="sect"><h3>To'lov cheki</h3>${S.receipt?`<div class="upload">${S.receipt.preview?`<img src="${S.receipt.preview}" alt="">`:"🧾"}<div>${esc(S.receipt.name)}</div></div>`:`<label class="upload" for="file">📎 Chek rasmini yoki PDF ni tanlang<input id="file" type="file" accept="image/*,application/pdf" hidden></label>`}
    ${o.sent?`<div class="status">🔎 <div><b>Chek yuborildi.</b><br>Admin to'lov tushganini tasdiqlashi bilan bot sizga xabar beradi.</div></div>`:""}</div><div style="height:16px"></div>`;
 }
@@ -498,7 +499,7 @@ function orders(){
      ${o.addons?`<p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">${(o.addons.accessories||[]).map(x=>"➕ "+esc(accName(x.model))).join("<br>")}${o.addons.software?.length?`${o.addons.accessories?.length?"<br>":""}💿 ${o.addons.software.map(esc).join(", ")}`:""}</p>`:""}
      ${o.track_number?`<div class="cardno" style="padding:10px 12px;margin-bottom:8px"><div><small>BTS trek raqami</small><b style="font-size:15px">${esc(o.track_number)}</b></div><button data-copy="${esc(o.track_number)}">Nusxalash</button></div>`:""}
      ${dead?"":steps(o)}
-     ${["await_pay","rejected"].includes(o.state)?`<button class="mainbtn" data-payorder="${o.id}" style="width:100%">💳 To'lov va chek</button>`:""}
+     ${["await_pay","rejected"].includes(o.state)?`<button class="mainbtn" data-payorder="${o.id}" style="width:100%">💳 To'lov va chek</button>`:latePay(o)?`<p style="margin:0 0 8px;color:var(--muted);font-size:12.5px">To'lagan bo'lsangiz, chekni 24 soat ichida yuboring — noutbuk hali bo'sh bo'lsa, buyurtma davom etadi.</p><button class="mainbtn" data-payorder="${o.id}" style="width:100%">💳 To'lagan edim — chek yuborish</button>`:""}
      ${o.paid_uzs>0&&o.total_uzs-o.paid_uzs>0&&["paid","shipped","delivered"].includes(o.state)&&o.delivery==="bts"?`<div class="msg">💳 Qolgan to'lov: <b>${so(o.total_uzs-o.paid_uzs)} so'm</b>${o.state==="paid"?"<br><small>BTS cheki kelgach to'laysiz.</small>":""}</div>${o.state!=="paid"?`<button class="mainbtn" data-paybal="${o.id}" style="width:100%">💳 Qolgan to'lovni yuborish</button>`:""}`:""}
      ${["await_pay","rejected","reserved"].includes(o.state)&&!(o.state==="reserved"&&o.paid_uzs>0)?`<button class="ghost bad" data-cancel="${o.id}" style="width:100%;margin-top:8px">❌ Bekor qilish</button>`:""}
      ${o.state==="reserved"&&o.delivery==="pickup"?`<p style="margin:8px 0 0;color:var(--muted);font-size:12.5px">Kelishdan oldin qo'ng'iroq qiling: ${esc(S.me?.pickup?.phone||"+998 20 036 20 03")}</p>`:""}
@@ -691,7 +692,7 @@ document.addEventListener("click", async e=>{
   if(d.article){ try{ tg?.openLink?.(d.article,{try_instant_view:true}); }catch(x){ window.open(d.article,"_blank"); } return; }
   if("map" in d){ const p=S.me.pickup; tg?.openLink?.(`https://maps.google.com/?q=${p.lat},${p.lng}`); return; }
   if("call" in d){ toast(S.me?.pickup?.phone||"+998 20 036 20 03"); try{ await navigator.clipboard.writeText((S.me?.pickup?.phone||"").replace(/\s/g,"")); }catch(x){} return; }
-  if(d.payorder){ const o=S.orders.find(x=>String(x.id)===d.payorder); const now=o.pay_mode==="deposit"?o.deposit_uzs:o.total_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:o.pay_mode, paid0:o.paid_uzs||0, uniq:now%100, card:S.card, holder:S.holder, reserved_until:new Date(o.reserved_until).getTime()}; S.receipt=null; return go("pay"); }
+  if(d.payorder){ const o=S.orders.find(x=>String(x.id)===d.payorder); const now=o.pay_mode==="deposit"?o.deposit_uzs:o.total_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:o.pay_mode, paid0:o.paid_uzs||0, uniq:now%100, card:S.card, holder:S.holder, reserved_until:new Date(o.reserved_until).getTime(), late:o.state==="expired"}; S.receipt=null; return go("pay"); }
   if(d.paybal){ const o=S.orders.find(x=>String(x.id)===d.paybal); const now=o.total_uzs-o.paid_uzs; S.order={id:o.id, number:o.number, total:o.total_uzs, pay_now:now, mode:"balance", paid0:o.paid_uzs||0, delivery:o.delivery, uniq:now%100, card:S.card, holder:S.holder}; S.receipt=null; return go("pay"); }
   if("info" in d){ tg?.openTelegramLink?.("https://t.me/noutgo_uz/1669"); return; }
   if("autofill" in d){ const u=tg?.initDataUnsafe?.user||{}; S.form.name=[u.first_name,u.last_name].filter(Boolean).join(" ")||S.form.name;
