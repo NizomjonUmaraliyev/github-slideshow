@@ -4,6 +4,7 @@
 // POST {t, html, mode: "edit", message_id?} → rewrites the pinned table (or the given post) in place.
 // POST {t, html?, mode: "repost"}           → posts a fresh table (auto HTML when html is empty), pins it, removes the pin
 //   notice; the old table is deleted, or (if older than 48h, which bots can't delete) replaced by a link to the new one.
+// POST {t, mode: "post", text, dry?}           → one plain HTML post in the channel (no pin), logged to channel_edit_log.
 // POST {t, mode: "buttons"}                  → resets the pinned table's buttons to the standard set.
 // Called every 5 minutes by cron job catalog-table-refresh when bot_settings.catalog_dirty = '1'.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -53,6 +54,15 @@ Deno.serve(async (req) => {
   if (!tok || b.t !== tok) return new Response("forbidden", { status: 403 });
   const cur = Number(await setting("catalog_msg_id")) || 0;
   const markup = await kb();
+  // Plain channel post (owner-approved text only), logged; no pin. dry → returns what would be sent.
+  if (b.mode === "post") {
+    const text = String(b.text ?? "").trim();
+    if (!text || text.length > 4096) return Response.json({ error: "text" }, { status: 400 });
+    if (b.dry) return Response.json({ text, len: text.length });
+    const r = await tg("sendMessage", { chat_id: CH, text, parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+    await db.from("channel_edit_log").insert({ message_id: r.ok ? r.result.message_id : 0, kind: "post", old_text: null, new_text: text, ok: !!r.ok, err: r.ok ? null : r.description });
+    return Response.json({ ok: !!r.ok, id: r.result?.message_id, err: r.ok ? undefined : r.description });
+  }
   if (b.mode === "buttons") return Response.json(await tg("editMessageReplyMarkup", { chat_id: CH, message_id: cur, reply_markup: markup }));
   if (b.mode === "auto") {
     const html = await autoHtml();
