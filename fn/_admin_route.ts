@@ -38,6 +38,16 @@ export function threadFor(g: { topics: Record<string, number> }, key: string): n
   return g.topics[key] ?? (FALLBACK[key] ? g.topics[FALLBACK[key]] : undefined);
 }
 
+type Group = { id: number; topics: Record<string, number> } | null;
+let cache: Group | undefined, cachedAt = 0;
+export function forget() { cache = undefined; }
+export async function adminGroup(get: (k: string) => Promise<string>): Promise<Group> {
+  if (cache !== undefined && Date.now() - cachedAt < 60_000) return cache;
+  try { const v = await get("admin_group"); cache = v ? JSON.parse(v) : null; } catch { cache = null; }
+  cachedAt = Date.now();
+  return cache;
+}
+
 const ROUTED = new Set(["sendMessage", "sendPhoto", "sendDocument", "copyMessage", "forwardMessage", "sendSticker", "sendMediaGroup", "sendRichMessage"]);
 
 // Rewrites a Bot API call in place: owner-chat notifications go to the matching topic; replies inside
