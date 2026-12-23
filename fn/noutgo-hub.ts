@@ -104,6 +104,21 @@ async function syncCommands(chatId: number, role: string) {
 }
 const due = (o: any) => Math.max(0, Number(o.total_uzs) - Number(o.paid_uzs ?? 0));
 const who = (c: any) => `${esc(c?.first_name ?? c?.name ?? "")}${c?.username ? " @" + esc(c.username) : ""}`;
+// Owner's buttons under a customer's price offer: accept it, send his own counter price, or decline.
+const offerKb = (id: number, v: number) => ({ inline_keyboard: [[{ text: `✅ ${v}$ qabul`, callback_data: `aok:${id}:${v}`, style: "success" }, { text: "↔️ Qarshi taklif", callback_data: `aco:${id}` }], [{ text: "❌ Rad etish", callback_data: `ano:${id}`, style: "danger" }]] });
+const midPrice = (v: number, list: number) => Math.min(list, Math.max(v + 5, Math.round((v + list) / 2 / 5) * 5));
+// Sends the owner's counter price to the customer; the customer's "roziman" goes through the normal acc: flow.
+async function sendCounter(chat: number, offId: number, c: number) {
+  const { data: off } = await db.from("offers").select("*,products(sku,model,price_usd,status)").eq("id", offId).maybeSingle();
+  if (!off) return send(chat, "Taklif topilmadi.");
+  const p = off.products;
+  if (p.status !== "available") return send(chat, `⚠️ ${esc(p.model)} endi sotuvda emas — qarshi taklif yuborilmadi.`);
+  if (!(c > 0) || c > p.price_usd) return send(chat, `⚠️ Narx 1–${p.price_usd}$ oralig'ida bo'lsin (ro'yxatdagi narx ${p.price_usd}$).`);
+  const s = await session(off.user_id); s.counters = s.counters ?? {}; s.counters[p.sku] = c; await setSession(off.user_id, s);
+  await db.from("offers").update({ decision: "countered", decided_by: "admin", final_usd: c }).eq("id", off.id);
+  const r = await send(off.user_id, `💬 Taklifingiz uchun rahmat! <b>${esc(p.model)}</b> — ${off.amount_usd}$ ga bera olmaymiz, lekin siz uchun <b>${c}$</b> qila olamiz.`, { reply_markup: { inline_keyboard: [[{ text: `✅ ${c}$ ga roziman`, callback_data: `acc:${p.sku}:${c}`, style: "success" }], [{ text: "💬 Boshqa narx", callback_data: `off:${p.sku}` }]] } });
+  return send(chat, r?.ok === false ? `⚠️ Mijozga yuborilmadi: ${esc(r.description ?? "")}` : `↔️ Qarshi taklif yuborildi: ${esc(p.model)} — <b>${c}$</b> (mijoz taklifi ${off.amount_usd}$). Javobini shu yerda ko'rasiz.`);
+}
 
 // ------------------------------------------------------------------ testers & customers
 type Tester = { user_id: number; role: "admin" | "tester" | "customer" };
@@ -242,6 +257,38 @@ async function groupCommand(m: any, t: Tester) {
   // Everything else an admin types here works like in the private chat: admin commands, replies to customers, amounts.
   const s = await session(m.from.id);
   if (text.startsWith("/") || s.step || m.photo || m.document) return onTesterMessage(m, t);
+}
+
+// What each topic holds — posted once in a topic when it is created or renamed by ensureTopics.
+const TOPIC_NOTE: Record<string, string> = {
+  orders: "yangi buyurtmalar, to'lov cheklari, bekor qilish, muddati o'tganlar, trek, qabul qilindi",
+  offers: "mijozlarning narx takliflari: ✅ qabul · ↔️ qarshi taklif · ❌ rad",
+  chat: "mijoz savollari, AI yordamchi sizni chaqirganda, fikr va baholar",
+  bonus: "keshbek, do'st taklifi, mukofotlar, sovg'alar",
+  stock: "sotildi, narx o'zgarishi, kanal jadvali va sinxron",
+  reports: "kunlik hisobot",
+  errors: "tizim xatolari va xavfsizlik ogohlantirishlari",
+};
+// Renames existing topics to the current TOPICS names, creates missing ones and explains each changed topic.
+async function ensureTopics() {
+  const g = await adminGroup((k) => setting(k));
+  if (!g) return { ok: false, error: "no group" };
+  const topics = { ...g.topics }, done: Record<string, string> = {};
+  for (const [key, name, color] of TOPICS) {
+    if (topics[key]) {
+      const r = await tg("editForumTopic", { chat_id: g.id, message_thread_id: topics[key], name });
+      done[key] = r.ok ? "renamed" : /TOPIC_NOT_MODIFIED/.test(r.description ?? "") ? "same" : (r.description ?? "?");
+      if (!r.ok) continue; // unchanged name or error: no note
+    } else {
+      const r = await tg("createForumTopic", { chat_id: g.id, name, icon_color: color });
+      if (!r.ok) { done[key] = r.description ?? "?"; continue; }
+      topics[key] = r.result.message_thread_id; done[key] = "created";
+    }
+    await tg("sendMessage", { chat_id: g.id, message_thread_id: topics[key], text: `${name} — ${TOPIC_NOTE[key] ?? ""}` });
+  }
+  await setSetting("admin_group", JSON.stringify({ id: g.id, topics }));
+  forgetGroup();
+  return { ok: true, done, topics };
 }
 
 // ------------------------------------------------------------------ owner-only profit check
@@ -464,9 +511,8 @@ async function bid(chat: number, from: any, sku: string, v: number) {
   }
   await setSession(uid, s);
   await send(chat, `Taklifingizni adminga yubordim 🙏 Javob shu yerga keladi.`);
-  const mid = Math.round((v + p.price_usd) / 2 / 5) * 5;
   return send(ADMIN, `💬 <b>Narx taklifi</b>${(await live()) ? "" : " (test)"}\n${who(from)}\n${esc(p.model)}\nRo'yxatda: ${p.price_usd}$${p.floor_usd ? ` · chegara ${p.floor_usd}$` : " · chegara belgilanmagan"}\nTaklif: <b>${v}$</b>`,
-    { reply_markup: { inline_keyboard: [[{ text: `✅ ${v}$ ga rozi`, callback_data: `aok:${off!.id}:${v}`, style: "success" }, { text: `↔️ ${mid}$`, callback_data: `aok:${off!.id}:${mid}` }], [{ text: "❌ Rad etish", callback_data: `ano:${off!.id}`, style: "danger" }]] } });
+    { reply_markup: offerKb(off!.id, v) });
 }
 
 // ------------------------------------------------------------------ order: delivery choice
@@ -844,6 +890,7 @@ async function onTesterMessage(m: any, t: Tester) {
     if (r.ok && qmsg) react(to, qmsg, "❤");
     return send(chat, r.ok ? "✅ Javob mijozga yuborildi." : "⚠️ Yuborilmadi: " + esc(r.description));
   }
+  if (t.role === "admin" && s.step?.t === "counter" && /^\d{1,5}\s*\$?$/.test(text.trim())) { const id = s.step.off; s.step = null; await setSession(from.id, s); return sendCounter(chat, id, parseInt(text, 10)); }
   if (t.role === "admin" && s.step?.t === "cb_amt" && /^\d{1,5}([.,]\d{1,2})?\s*\$?$/.test(text.trim())) return cbApply(chat, from.id, Number(text.replace(",", ".").replace("$", "")), !!s.step.laptop, null);
   if (t.role === "admin" && s.step?.t === "cb_claim" && /^\d{2,4}\s*\$?$/.test(text.trim())) {
     const cid = s.step.id; s.step = null; await setSession(from.id, s);
@@ -990,7 +1037,9 @@ async function onCallback(q: any) {
     case "acc": {
       const s = await session(from.id);
       if (!s.counters || s.counters[a] !== Number(b)) return send(chat, "Bu taklif eskirgan. Narxni qaytadan taklif qiling 🙏", { reply_markup: { inline_keyboard: [[{ text: "💬 Narx taklif qilish", callback_data: `off:${a}` }]] } });
-      s.deals = s.deals ?? {}; s.deals[a] = Number(b); delete s.counters[a]; await setSession(from.id, s); return send(chat, `🤝 Kelishdik — ${b}$! Narx 2 soat saqlanadi.`, { reply_markup: { inline_keyboard: [[{ text: "🛒 Buyurtma berish", callback_data: `ord:${a}`, style: "success" }]] } }); }
+      s.deals = s.deals ?? {}; s.deals[a] = Number(b); delete s.counters[a]; await setSession(from.id, s);
+      { const pp = await bySku(a); await send(ADMIN, `🤝 <b>Taklif qabul qilindi</b>: ${who(from)} — ${esc(pp?.model ?? a)} — <b>${b}$</b>. Narx 2 soat saqlanadi.`); }
+      return send(chat, `🤝 Kelishdik — ${b}$! Narx 2 soat saqlanadi.`, { reply_markup: { inline_keyboard: [[{ text: "🛒 Buyurtma berish", callback_data: `ord:${a}`, style: "success" }]] } }); }
     case "ord": return startOrder(chat, from, a);
     case "dl": {
       const s = await session(from.id); if (!s.cart) return send(chat, "Avval mahsulotni tanlang.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
@@ -1064,9 +1113,20 @@ async function onCallback(q: any) {
   if (k === "a_testers") return adminCommand(chat, "/testers", "");
   if (k === "aord") return adminOrderCard(chat, Number(a));
   if (k === "arp") { const s = await session(from.id); s.step = { t: "reply", to: Number(a), msg: Number(b) || null }; await setSession(from.id, s); return send(chat, `↩️ Javobingizni yozing (matn, rasm yoki ovoz) — mijozga bot nomidan yuboriladi.`, { reply_markup: { keyboard: [[{ text: "❌ Bekor qilish" }]], resize_keyboard: true, one_time_keyboard: true } }); }
+  if (k === "aco") {
+    const { data: off } = await db.from("offers").select("*,products(sku,model,price_usd)").eq("id", Number(a)).maybeSingle(); if (!off) return;
+    await clearKb();
+    const st = await session(from.id); st.step = { t: "counter", off: off.id }; await setSession(from.id, st);
+    const m1 = midPrice(off.amount_usd, off.products.price_usd);
+    return send(chat, `↔️ <b>Qarshi taklif</b> — ${esc(off.products.model)}
+Mijoz: ${off.amount_usd}$ · ro'yxatda: ${off.products.price_usd}$
+Narxni yozing (masalan <code>${m1}</code>) yoki tugmani bosing:`, { reply_markup: { inline_keyboard: [[{ text: `↔️ ${m1}$`, callback_data: `acs:${off.id}:${m1}` }, { text: `✅ ${off.amount_usd}$ qabul`, callback_data: `aok:${off.id}:${off.amount_usd}`, style: "success" }], [{ text: "❌ Rad etish", callback_data: `ano:${off.id}`, style: "danger" }]] } });
+  }
+  if (k === "acs") { await clearKb(); const st = await session(from.id); if (st.step?.t === "counter") { st.step = null; await setSession(from.id, st); } return sendCounter(chat, Number(a), Number(b)); }
   if (k === "aok" || k === "ano") {
     const { data: off } = await db.from("offers").select("*,products(sku,model)").eq("id", Number(a)).maybeSingle(); if (!off) return;
     await clearKb();
+    { const st = await session(from.id); if (st.step?.t === "counter") { st.step = null; await setSession(from.id, st); } }
     if (k === "ano") { await db.from("offers").update({ decision: "declined", decided_by: "admin" }).eq("id", off.id); await send(chat, "Rad javobi yuborildi."); return send(off.user_id, "Afsuski, bu narxda bera olmaymiz 🙏 Arzonroq variantlarni ko'rasizmi?", { reply_markup: { inline_keyboard: [[{ text: "💻 Arzonroq variantlar", callback_data: "bud:0:300" }]] } }); }
     const v = Number(b); await db.from("offers").update({ decision: "accepted", decided_by: "admin", final_usd: v }).eq("id", off.id);
     const s = await session(off.user_id); s.deals = s.deals ?? {}; s.deals[off.products.sku] = v; await setSession(off.user_id, s);
@@ -1221,6 +1281,7 @@ Deno.serve(async (req) => {
     const g = await adminGroup((k) => setting(k));
     const own = [g?.id, GROUP, CHANNEL].filter(Boolean);
     if (READ.includes(method)) return Response.json(await tg(method, body));
+    if (method === "ensureTopics") return Response.json(await ensureTopics());
     if (method === "ensureProfitTopic") return Response.json({ ok: true, topic: await ensureProfitTopic() });
     if (["setChatDescription", "setChatTitle"].includes(method) && own.includes(Number(body.chat_id))) return Response.json(await tg(method, body));
     if (method === "setChatPhoto" && Number(body.chat_id) === g?.id && /^https:\/\/noutgo\.uz\/app\/assets\//.test(body.photo_url ?? "")) {

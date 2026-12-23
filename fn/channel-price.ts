@@ -46,12 +46,14 @@ function priceVersion(text: string, ents: any[], it: any, rate: number) {
   const m = /(💵\s*Narxi:)([^\n]*)/.exec(t);
   if (!m) throw new Error("no Narxi line");
   ({ text: t, ents: es } = splice(t, es, m.index + m[1].length, m.index + m[0].length, ` ${it.new}$ (≈${mln(it.new, rate)} mln so‘m)`));
-  // 3) 📉 line just above the price line, old price struck through
+  // 3) 📉 line just above the price line, old price struck through — only for a real drop (a raise shows just the new price)
   const lineStart = m.index;
+  if (it.new < it.old) {
   const pre = "📉 ", old = `${it.old}$`, post = ` ❌ → ${it.new}$ ✅\n`;
   ({ text: t, ents: es } = splice(t, es, lineStart, lineStart, pre + old + post));
   es.push({ type: "strikethrough", offset: lineStart + pre.length, length: old.length });
   es.push({ type: "bold", offset: lineStart + pre.length + old.length + 5, length: `${it.new}$`.length });
+  }
   // 4) Russian line: "• 320$" → "• 299$"
   const ru = /^🇷🇺[^\n]*$/m.exec(t);
   if (ru) {

@@ -4,7 +4,7 @@
 // POST {t, html, mode: "edit", message_id?} → rewrites the pinned table (or the given post) in place.
 // POST {t, html?, mode: "repost"}           → posts a fresh table (auto HTML when html is empty), pins it, removes the pin
 //   notice; the old table is deleted, or (if older than 48h, which bots can't delete) replaced by a link to the new one.
-// POST {t, mode: "post", text, dry?}           → one plain HTML post in the channel (no pin), logged to channel_edit_log.
+// POST {t, mode: "post", text, reply_to?, dry?}         → one plain HTML post in the channel (no pin), logged to channel_edit_log.
 // POST {t, mode: "buttons"}                  → resets the pinned table's buttons to the standard set.
 // Called every 5 minutes by cron job catalog-table-refresh when bot_settings.catalog_dirty = '1'.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
     const text = String(b.text ?? "").trim();
     if (!text || text.length > 4096) return Response.json({ error: "text" }, { status: 400 });
     if (b.dry) return Response.json({ text, len: text.length });
-    const r = await tg("sendMessage", { chat_id: CH, text, parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+    const r = await tg("sendMessage", { chat_id: CH, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(Number(b.reply_to) > 0 ? { reply_parameters: { message_id: Number(b.reply_to), allow_sending_without_reply: false } } : {}) });
     await db.from("channel_edit_log").insert({ message_id: r.ok ? r.result.message_id : 0, kind: "post", old_text: null, new_text: text, ok: !!r.ok, err: r.ok ? null : r.description });
     return Response.json({ ok: !!r.ok, id: r.result?.message_id, err: r.ok ? undefined : r.description });
   }

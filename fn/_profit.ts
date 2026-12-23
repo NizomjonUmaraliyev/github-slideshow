@@ -108,22 +108,28 @@ export function report(sheet: Sheet, row: SheetRow, usd: number, p: Product | nu
   const parts = [row.buy != null ? `xarid ${money(row.buy)}` : "", row.ship ? `yo'l ${money(row.ship)}` : "", row.extra ? `qo'shimcha ${money(row.extra)}` : ""].filter(Boolean).join(" + ");
   const title = p ? `${esc(p.short_name || p.model)} (${esc(p.sku)})` : esc(row.name);
   const at = (m: number) => Math.ceil(cost / (1 - m));
-  const lines = [
+  // Visible: cost and profit only. Everything else folds into an expandable quote (tap to open), like the
+  // accessories block in the channel's pinned table.
+  const head = [
     `📈 <b>${title}</b>`,
-    `Sotish narxi: <b>${money(usd)}$</b> (≈ ${som(usd * rate)} so'm)`,
-    `Tannarx: ${money(cost)}$${parts ? ` = ${parts}` : ""}`,
-    `<b>Foyda: ${sign(c.profit)} · ${pct(c.margin)}</b> (≈ ${c.profit < 0 ? "−" : ""}${som(Math.abs(c.profit) * rate)} so'm) · tannarxga ${pct(c.roi)}`,
+    `Tannarx: <b>${money(cost)}$</b>`,
+    `Foyda: <b>${sign(c.profit)}</b> · ${money(usd)}$ ga sotilsa`,
   ];
-  if (p?.price_usd && Math.abs(p.price_usd - usd) > 0.5) lines.push(`Hozirgi narx ${money(p.price_usd)}$ bo'lsa: ${sign(p.price_usd - cost)} · ${pct((p.price_usd - cost) / p.price_usd)}`);
-  lines.push("", "📊 <b>Taqqoslash</b>");
-  lines.push(`• Minimal maqsad ${MIN_PROFIT}$: ${c.profit >= MIN_PROFIT ? `✅ (${sign(c.profit - MIN_PROFIT)} ortiq)` : `⚠️ ${money(MIN_PROFIT - c.profit)}$ kam`}`);
-  if (b.recentN) lines.push(`• Oxirgi 30 kun: o'rtacha ${sign(b.recentProfit)} · ${pct(b.recentMargin)} (${b.recentN} ta sotuv) → bu ${c.profit >= b.recentProfit ? "o'rtachadan " + money(c.profit - b.recentProfit) + "$ yuqori" : "o'rtachadan " + money(b.recentProfit - c.profit) + "$ past"}`);
-  if (b.sameN) lines.push(`• Shu model («${esc(b.fam)}») oldin ${b.sameN} ta sotilgan: o'rtacha ${money(b.sameSell)}$ ga, foyda ${sign(b.sameProfit)}`);
-  if (b.daysInStock != null) lines.push(`• Omborda: ${b.daysInStock} kun (keldi ${esc(row.arrival)})`);
-  else if (row.status.toLowerCase() === "delivering") lines.push("• Holat: hali yo'lda (sheet: delivering)");
-  lines.push(`• Zararsiz narx: ${Math.ceil(cost)}$ · 10%: ${at(0.10)}$ · 20%: ${at(0.20)}$ · 30%: ${at(0.30)}$`);
-  if (b.monthN || b.monthExpenses) lines.push(`• Shu oy: ${b.monthN} ta sotuv, foyda ${sign(b.monthProfit)}${b.monthExpenses ? `, xarajatlar ${money(b.monthExpenses)}$ → sof ${sign(b.monthProfit - b.monthExpenses)}` : ""}`);
-  lines.push("", `<i>noutgo sheet · ${esc(row.tab)}, ${row.row}-qator · yangilangan ${esc(sheet.synced_at)}</i>`);
+  const more = [
+    `Sotish: ${money(usd)}$ (≈ ${som(usd * rate)} so'm)`,
+    parts ? `Tannarx tarkibi: ${parts}` : "",
+    `Marja ${pct(c.margin)} · tannarxga ${pct(c.roi)} · ≈ ${c.profit < 0 ? "−" : ""}${som(Math.abs(c.profit) * rate)} so'm`,
+  ].filter(Boolean);
+  if (p?.price_usd && Math.abs(p.price_usd - usd) > 0.5) more.push(`Hozirgi narx ${money(p.price_usd)}$ bo'lsa: ${sign(p.price_usd - cost)} · ${pct((p.price_usd - cost) / p.price_usd)}`);
+  more.push(`Minimal maqsad ${MIN_PROFIT}$: ${c.profit >= MIN_PROFIT ? `✅ (${sign(c.profit - MIN_PROFIT)} ortiq)` : `⚠️ ${money(MIN_PROFIT - c.profit)}$ kam`}`);
+  if (b.recentN) more.push(`Oxirgi 30 kun: o'rtacha ${sign(b.recentProfit)} · ${pct(b.recentMargin)} (${b.recentN} ta sotuv) → bu ${c.profit >= b.recentProfit ? "o'rtachadan " + money(c.profit - b.recentProfit) + "$ yuqori" : "o'rtachadan " + money(b.recentProfit - c.profit) + "$ past"}`);
+  if (b.sameN) more.push(`Shu model («${esc(b.fam)}») oldin ${b.sameN} ta sotilgan: o'rtacha ${money(b.sameSell)}$ ga, foyda ${sign(b.sameProfit)}`);
+  if (b.daysInStock != null) more.push(`Omborda: ${b.daysInStock} kun (keldi ${esc(row.arrival)})`);
+  else if (row.status.toLowerCase() === "delivering") more.push("Holat: hali yo'lda (sheet: delivering)");
+  more.push(`Zararsiz narx: ${Math.ceil(cost)}$ · 10%: ${at(0.10)}$ · 20%: ${at(0.20)}$ · 30%: ${at(0.30)}$`);
+  if (b.monthN || b.monthExpenses) more.push(`Shu oy: ${b.monthN} ta sotuv, foyda ${sign(b.monthProfit)}${b.monthExpenses ? `, xarajatlar ${money(b.monthExpenses)}$ → sof ${sign(b.monthProfit - b.monthExpenses)}` : ""}`);
+  more.push(`<i>noutgo sheet · ${esc(row.tab)}, ${row.row}-qator · yangilangan ${esc(sheet.synced_at)}</i>`);
+  const lines = [...head, `<blockquote expandable>📊 <b>Batafsil</b>\n${more.join("\n")}</blockquote>`];
   return lines.join("\n");
 }
 

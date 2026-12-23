@@ -2,7 +2,7 @@
 // Every call carries Telegram's signed initData; only bot_testers may use it while testing.
 // Admin order actions are replayed through noutgo-hub so the bot and the app share one order lifecycle.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { route, adminGroup, topicFor } from "./_admin_route.ts";
+import { route, adminGroup, topicFor, threadFor } from "./_admin_route.ts";
 import { latePayable, claimLate } from "./_late_pay.ts";
 import { Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
@@ -155,7 +155,8 @@ async function upload(chat: number, bin: Uint8Array, mime: string, caption: stri
   const fd = new FormData();
   const g = chat === ADMIN ? await adminGroup((k) => setting(k)) : null;
   fd.append("chat_id", String(g ? g.id : chat)); fd.append("parse_mode", "HTML");
-  if (g?.topics[topicFor("sendPhoto", { caption })]) fd.append("message_thread_id", String(g.topics[topicFor("sendPhoto", { caption })]));
+  const th = g ? threadFor(g, topicFor("sendPhoto", { caption })) : undefined;
+  if (th) fd.append("message_thread_id", String(th));
   fd.append(isImg ? "photo" : "document", new Blob([bin], { type: mime }), isImg ? "rasm.jpg" : "fayl.pdf");
   fd.append("caption", caption);
   if (markup) fd.append("reply_markup", JSON.stringify(markup));
@@ -241,8 +242,7 @@ async function offer(u: any, b: any) {
     s.deals[b.sku] = v; await save(); return { result: "accepted", price: v };
   }
   await save();
-  const mid = Math.round((v + p.price_usd) / 2 / 5) * 5;
-  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `💬 <b>Narx taklifi</b> (ilova)\n${who(u)}\n${esc(p.model)}\nRo'yxatda: ${p.price_usd}$${p.floor_usd ? ` · chegara ${p.floor_usd}$` : ""}\nTaklif: <b>${v}$</b>`, reply_markup: { inline_keyboard: [[{ text: `✅ ${v}$ ga rozi`, callback_data: `aok:${off!.id}:${v}`, style: "success" }, { text: `↔️ ${mid}$`, callback_data: `aok:${off!.id}:${mid}` }], [{ text: "❌ Rad etish", callback_data: `ano:${off!.id}`, style: "danger" }]] } });
+  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `💬 <b>Narx taklifi</b> (ilova)\n${who(u)}\n${esc(p.model)}\nRo'yxatda: ${p.price_usd}$${p.floor_usd ? ` · chegara ${p.floor_usd}$` : ""}\nTaklif: <b>${v}$</b>`, reply_markup: { inline_keyboard: [[{ text: `✅ ${v}$ qabul`, callback_data: `aok:${off!.id}:${v}`, style: "success" }, { text: "↔️ Qarshi taklif", callback_data: `aco:${off!.id}` }], [{ text: "❌ Rad etish", callback_data: `ano:${off!.id}`, style: "danger" }]] } });
   return { result: "admin" };
 }
 async function accept(u: any, b: any) { // customer accepts a counter-offer
@@ -252,6 +252,8 @@ async function accept(u: any, b: any) { // customer accepts a counter-offer
   if (!s.counters || s.counters[b.sku] !== Number(b.price)) return { error: "Bu taklif eskirgan — narxni qaytadan taklif qiling" };
   s.deals = s.deals ?? {}; s.deals[b.sku] = s.counters[b.sku]; delete s.counters[b.sku];
   await db.from("customers").update({ session: s }).eq("user_id", u.id);
+  const { data: pp } = await db.from("products").select("model").eq("sku", b.sku).maybeSingle();
+  await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🤝 <b>Taklif qabul qilindi</b> (ilova): ${who(u)} — ${esc(pp?.model ?? b.sku)} — <b>${s.deals[b.sku]}$</b>. Narx 2 soat saqlanadi.` });
   return { ok: true, price: s.deals[b.sku] };
 }
 // ------------------------------------------------------------------ cashback wallet (customer side)
