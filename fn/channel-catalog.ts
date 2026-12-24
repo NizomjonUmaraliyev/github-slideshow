@@ -35,9 +35,8 @@ async function autoHtml() {
   const acc = items.filter((p) => p.category !== "laptop").sort((a, b) => (a.price_usd ?? 9e9) - (b.price_usd ?? 9e9) || (a.sort ?? 0) - (b.sort ?? 0));
   const rowsL = laptops.map((p) => {
     const mem = [p.ram_gb ? `${p.ram_gb}` : "", ssdSize(p.ssd)].filter(Boolean).join(" / ");
-    // A price drop shows the previous price struck through (owner, 24 Dec), the same as the 📉 line in the ad.
-    const was = p.price_old_usd && p.price_usd && p.price_old_usd > p.price_usd ? `<s>${p.price_old_usd}$</s> ` : "";
-    return `<tr><td>${link(p, shortName(p))}</td><td>${esc(mem)}</td><td>${was}<b>${esc(priceText(p))}</b></td></tr>`;
+    // Current price only (owner, 24 Dec): the struck-through old price stays in the ad's 📉 line, not in the table.
+    return `<tr><td>${link(p, shortName(p))}</td><td>${esc(mem)}</td><td><b>${esc(priceText(p))}</b></td></tr>`;
   }).join("");
   const rowsA = acc.map((p) => `<tr><td>${link(p, shortName(p))}</td><td><b>${esc(priceText(p))}</b></td></tr>`).join("");
   const date = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
