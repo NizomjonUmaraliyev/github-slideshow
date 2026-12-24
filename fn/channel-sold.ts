@@ -47,6 +47,24 @@ function soldVersion(text: string, ents: any[]) {
   if (!t.includes("Sotildi")) ({ text: t, ents: es } = splice(t, es, 0, 0, HEAD));
   return { text: t, ents: es };
 }
+// Undo of soldVersion (POST {t, ids, restore:true}): puts back the text logged before the last sold edit — header off,
+// old "Narxi" and 🇷🇺 price back, the 📉 line back with its strikethrough/bold — keeping all other formatting.
+// Refuses unless the result equals the logged text exactly.
+function restoreVersion(text: string, ents: any[], old: string) {
+  let t = text, es = ents;
+  if (t.startsWith(HEAD) && !old.startsWith(HEAD)) ({ text: t, ents: es } = splice(t, es, 0, HEAD.length, ""));
+  const om = /(💵\s*Narxi:)([^\n]*)/.exec(old), cm = /(💵\s*Narxi:)([^\n]*)/.exec(t);
+  if (om && cm) ({ text: t, ents: es } = splice(t, es, cm.index + cm[1].length, cm.index + cm[0].length, om[2]));
+  const oru = /^🇷🇺[^\n]*$/m.exec(old), cru = /^🇷🇺[^\n]*$/m.exec(t);
+  if (oru && cru) ({ text: t, ents: es } = splice(t, es, cru.index, cru.index + cru[0].length, oru[0]));
+  const od = /^📉[^\n]*\n/m.exec(old), at = /^💵/m.exec(t);
+  if (od && at && !/^📉/m.test(t)) {
+    ({ text: t, ents: es } = splice(t, es, at.index, at.index, od[0]));
+    const pr = /^📉 ([\d.,]+\$) ❌ → ([\d.,]+\$)/.exec(od[0]);
+    if (pr) { es.push({ type: "strikethrough", offset: at.index + 3, length: pr[1].length }); es.push({ type: "bold", offset: at.index + 3 + pr[1].length + 5, length: pr[2].length }); }
+  }
+  return { text: t, ents: es, exact: t === old };
+}
 Deno.serve(async (req) => {
   const b = await req.json().catch(() => ({}));
   const { data } = await db.from("bot_settings").select("value").eq("key", "selftest_token").maybeSingle();
@@ -60,6 +78,17 @@ Deno.serve(async (req) => {
     if (!f.ok) { out.push({ id, error: "not found" }); continue; }
     await tg("deleteMessage", { chat_id: READ_CHAT, message_id: f.result.message_id });
     const m = f.result, isCap = m.caption !== undefined, text: string = m.text ?? m.caption ?? "";
+    if (b.restore) {
+      const { data: lg } = await db.from("channel_edit_log").select("old_text").eq("message_id", id).like("kind", "sold:%").eq("ok", true).order("id", { ascending: false }).limit(1).maybeSingle();
+      if (!lg?.old_text) { out.push({ id, error: "no sold edit logged" }); continue; }
+      const u = restoreVersion(text, m.entities ?? m.caption_entities ?? [], lg.old_text);
+      if (!u.exact) { out.push({ id, error: "restore mismatch", preview: u.text }); continue; }
+      if (b.dry) { out.push({ id, preview: u.text }); continue; }
+      const e = isCap ? await tg("editMessageCaption", { chat_id: CHANNEL, message_id: id, caption: u.text, caption_entities: u.ents, ...(m.reply_markup ? { reply_markup: m.reply_markup } : {}) })
+                      : await tg("editMessageText", { chat_id: CHANNEL, message_id: id, text: u.text, entities: u.ents, link_preview_options: { is_disabled: true }, ...(m.reply_markup ? { reply_markup: m.reply_markup } : {}) });
+      await db.from("channel_edit_log").insert({ message_id: id, kind: "unsold:" + (isCap ? "caption" : "text"), old_text: text, new_text: u.text, ok: !!e.ok, err: e.ok ? null : e.description });
+      out.push({ id, ok: !!e.ok, err: e.ok ? undefined : e.description }); continue;
+    }
     const r = soldVersion(text, m.entities ?? m.caption_entities ?? []);
     if (r.text === text) { out.push({ id, skipped: "already sold, no price" }); continue; }
     if (b.dry) { out.push({ id, preview: r.text }); continue; }
