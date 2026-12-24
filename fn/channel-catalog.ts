@@ -28,14 +28,16 @@ const ssdSize = (s: string | null) => (s ?? "").match(/\d+\s*(TB|GB)/i)?.[0].rep
 const priceText = (p: any) => p.category === "laptop" && p.price_usd ? `${p.price_usd}$` : String(p.price ?? "").replace(/\$(\d+)/g, "$1$");
 
 async function autoHtml() {
-  const { data } = await db.from("products").select("sku,model,short_name,category,price_usd,price,ram_gb,ssd,color,channel_msg_id,sort").eq("status", "available").not("sku", "is", null);
+  const { data } = await db.from("products").select("sku,model,short_name,category,price_usd,price_old_usd,price,ram_gb,ssd,color,channel_msg_id,sort").eq("status", "available").not("sku", "is", null);
   const items = data ?? [];
   const link = (p: any, t: string) => p.channel_msg_id ? `<a href="https://t.me/noutgo_uz/${p.channel_msg_id}">${esc(t)}</a>` : esc(t);
   const laptops = items.filter((p) => p.category === "laptop").sort((a, b) => (a.price_usd ?? 9e9) - (b.price_usd ?? 9e9));
   const acc = items.filter((p) => p.category !== "laptop").sort((a, b) => (a.price_usd ?? 9e9) - (b.price_usd ?? 9e9) || (a.sort ?? 0) - (b.sort ?? 0));
   const rowsL = laptops.map((p) => {
     const mem = [p.ram_gb ? `${p.ram_gb}` : "", ssdSize(p.ssd)].filter(Boolean).join(" / ");
-    return `<tr><td>${link(p, shortName(p))}</td><td>${esc(mem)}</td><td><b>${esc(priceText(p))}</b></td></tr>`;
+    // A price drop shows the previous price struck through (owner, 24 Dec), the same as the 📉 line in the ad.
+    const was = p.price_old_usd && p.price_usd && p.price_old_usd > p.price_usd ? `<s>${p.price_old_usd}$</s> ` : "";
+    return `<tr><td>${link(p, shortName(p))}</td><td>${esc(mem)}</td><td>${was}<b>${esc(priceText(p))}</b></td></tr>`;
   }).join("");
   const rowsA = acc.map((p) => `<tr><td>${link(p, shortName(p))}</td><td><b>${esc(priceText(p))}</b></td></tr>`).join("");
   const date = new Intl.DateTimeFormat("ru-RU", { timeZone: "Asia/Tashkent", day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date());
