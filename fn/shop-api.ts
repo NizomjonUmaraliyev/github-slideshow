@@ -434,18 +434,21 @@ Deno.serve(async (req) => {
     return new Response(refcardCache.jpg, { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=86400", ...CORS } });
   }
   if (a === "stock") { // public: which channel posts are on sale now (+ current price) and which are sold/reserved — for noutgo.uz
-    const [av, gone, rate] = await Promise.all([
+    const [av, gone, rate, hold] = await Promise.all([
       db.from("products").select("channel_msg_id,price_usd,price_uzs,category,photo_urls,photo_thumbs,photo_ids").eq("status", "available").not("channel_msg_id", "is", null),
       db.from("products").select("channel_msg_id").in("status", ["sold", "reserved"]).not("channel_msg_id", "is", null).order("id", { ascending: false }).limit(300),
       num("usd_rate", 12000),
+      // Still "available" but someone's order is waiting for payment or a receipt check: the site shows it with a "Band" tag.
+      db.from("orders").select("products(channel_msg_id)").in("state", ["await_pay", "checking", "rejected"]).eq("is_test", false),
     ]);
+    const held = [...new Set((hold.data ?? []).map((o: any) => o.products?.channel_msg_id).filter(Number.isInteger))];
     if (av.error || gone.error) return json({ error: "server" }, 500);
     return new Response(JSON.stringify({ rate, items: (av.data ?? []).map((p: any) => {
         // Full-size photos (Telegram keeps up to 1280px; the channel web preview the site used is only 800px) once all are mirrored.
         const u: string[] = p.photo_urls ?? [], t: string[] = p.photo_thumbs ?? [];
         const ok = u.length > 0 && u.every(Boolean) && u.length === (p.photo_ids ?? []).length;
         return { m: p.channel_msg_id, p: Number(p.price_usd) > 0 ? p.price_usd : null, s: Number(p.price_uzs) > 0 ? p.price_uzs : null, c: p.category, ...(ok ? { ph: u, th: t.length === u.length && t.every(Boolean) ? t : u } : {}) };
-      }), gone: (gone.data ?? []).map((p: any) => p.channel_msg_id) }),
+      }), gone: (gone.data ?? []).map((p: any) => p.channel_msg_id), held }),
       { headers: { "content-type": "application/json", "cache-control": "public, max-age=60", ...CORS } });
   }
   if (a === "offices") { // public BTS office list (no personal data)

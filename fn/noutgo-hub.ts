@@ -1153,6 +1153,18 @@ Narxni yozing (masalan <code>${m1}</code>) yoki tugmani bosing:`, { reply_markup
     await send(chat, `❌ #${o.number} rad etildi.`);
     return send(o.user_id, `⚠️ #${o.number}: to'lov topilmadi. Iltimos, chekni tekshirib qayta yuboring yoki admin bilan bog'laning: @noutgo`, { reply_markup: { inline_keyboard: [[{ text: "📎 Chekni qayta yuborish", callback_data: `paid:${o.id}` }]] } });
   }
+  // An old order card can be tapped after the order moved on (second tap, scrolled-up message): run an action only from
+  // the states adminOrderCard offers it in, so a stale "Topshirildi" can't mark a cancelled laptop sold.
+  const OK_FROM: Record<string, (o: any) => boolean> = {
+    atr: (o) => o.delivery === "bts" && o.state === "paid",
+    aho: (o) => o.delivery === "pickup" && ["ready", "reserved"].includes(o.state),
+    adl: (o) => o.state === "shipped",
+    acn: (o) => ["await_pay", "reserved", "checking", "rejected"].includes(o.state),
+  };
+  if (OK_FROM[k] && !OK_FROM[k](o)) {
+    await clearKb();
+    return send(chat, `#${o.number} holati endi: ${ST[o.state] ?? o.state} — bu tugma eskirgan.`, { reply_markup: { inline_keyboard: [[{ text: "📋 Buyurtmani boshqarish", callback_data: `aord:${o.id}` }]] } });
+  }
   if (k === "atr") { const s = await session(from.id); s.step = { t: "track", order: o.id }; await setSession(from.id, s); return send(chat, `📦 #${o.number}: BTS chekining rasmini yuboring, izohiga trek raqamini yozing.`); }
   if (k === "aho") { await clearKb(); if (!o.is_test) await markSold(o.product_id, "sold"); await handOver(o); return send(chat, `🤝 #${o.number} topshirildi deb belgilandi.`); }
   if (k === "adl") { await clearKb(); await setState(o, "delivered"); await send(o.user_id, `📬 #${o.number}: buyurtmangiz yetkazildi. Iltimos, qabul qilganingizni tasdiqlang:`, { reply_markup: { inline_keyboard: [[{ text: "✅ Qabul qildim", callback_data: `rcv:${o.id}`, style: "success" }]] } }); return send(chat, "Belgilandi."); }
