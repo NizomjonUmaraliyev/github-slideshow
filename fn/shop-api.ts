@@ -4,6 +4,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { route, adminGroup, topicFor, threadFor } from "./_admin_route.ts";
 import { latePayable, claimLate } from "./_late_pay.ts";
+import { setDeal, liveDeals } from "./_deal.ts";
 import { Image } from "https://deno.land/x/imagescript@1.3.0/mod.ts";
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -124,7 +125,7 @@ async function createOrder(u: any, b: any) {
   await touch(u);
   const { data: c } = await db.from("customers").select("session").eq("user_id", u.id).maybeSingle();
   const rate = await num("usd_rate", 12000), list = usdOf(p, rate) as number;
-  const price = Math.min((c?.session?.deals ?? {})[b.sku] ?? list, list);
+  const price = Math.min(liveDeals(c?.session)[b.sku] ?? list, list);
   const base = Number(p.price_uzs) > 0 && !(Number(p.price_usd) > 0) ? Number(p.price_uzs) : Math.round(price * rate);
   const dfee = pickup ? 0 : (String(office!.region).startsWith("Toshkent") ? 30000 : 45000);
   const mode: "full" | "deposit" | "later" = pickup ? (["deposit", "later"].includes(b.pay) ? b.pay : "full") : (b.pay === "deposit" ? "deposit" : "full");
@@ -239,14 +240,14 @@ async function offer(u: any, b: any) {
   if (!(v > 0)) return { error: "Summani kiriting" };
   await touch(u);
   const { data: c } = await db.from("customers").select("session").eq("user_id", u.id).maybeSingle();
-  const s = c?.session ?? {}; s.rounds = s.rounds ?? {}; s.deals = s.deals ?? {}; s.rounds[b.sku] = (s.rounds[b.sku] ?? 0) + 1;
+  const s = c?.session ?? {}; s.rounds = s.rounds ?? {}; s.rounds[b.sku] = (s.rounds[b.sku] ?? 0) + 1;
   const { data: off } = await db.from("offers").insert({ product_id: p.id, user_id: u.id, amount_usd: v, round: s.rounds[b.sku] }).select("id").single();
   await log("offer", u.id, p.id, { v });
   const save = () => db.from("customers").update({ session: s }).eq("user_id", u.id);
-  if (v >= p.price_usd) { s.deals[b.sku] = p.price_usd; await save(); return { result: "accepted", price: p.price_usd }; }
+  if (v >= p.price_usd) { setDeal(s, b.sku, p.price_usd); await save(); return { result: "accepted", price: p.price_usd }; }
   if (p.floor_usd && v >= p.floor_usd) {
     if (s.rounds[b.sku] === 1) { const cp = Math.min(p.price_usd, Math.ceil((v + p.price_usd) / 2 / 5) * 5); s.counters = s.counters ?? {}; s.counters[b.sku] = cp; await save(); return { result: "counter", price: cp }; }
-    s.deals[b.sku] = v; await save(); return { result: "accepted", price: v };
+    setDeal(s, b.sku, v); await save(); return { result: "accepted", price: v };
   }
   await save();
   await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `💬 <b>Narx taklifi</b> (ilova)\n${who(u)}\n${esc(p.model)}\nRo'yxatda: ${p.price_usd}$${p.floor_usd ? ` · chegara ${p.floor_usd}$` : ""}\nTaklif: <b>${v}$</b>`, reply_markup: { inline_keyboard: [[{ text: `✅ ${v}$ qabul`, callback_data: `aok:${off!.id}:${v}`, style: "success" }, { text: "↔️ Qarshi taklif", callback_data: `aco:${off!.id}` }], [{ text: "❌ Rad etish", callback_data: `ano:${off!.id}`, style: "danger" }]] } });
@@ -257,7 +258,7 @@ async function accept(u: any, b: any) { // customer accepts a counter-offer
   const s = c?.session ?? {};
   // Only a price the shop itself offered can be accepted (never trust the client).
   if (!s.counters || s.counters[b.sku] !== Number(b.price)) return { error: "Bu taklif eskirgan — narxni qaytadan taklif qiling" };
-  s.deals = s.deals ?? {}; s.deals[b.sku] = s.counters[b.sku]; delete s.counters[b.sku];
+  setDeal(s, b.sku, s.counters[b.sku]); delete s.counters[b.sku];
   await db.from("customers").update({ session: s }).eq("user_id", u.id);
   const { data: pp } = await db.from("products").select("model").eq("sku", b.sku).maybeSingle();
   await tg("sendMessage", { chat_id: ADMIN, parse_mode: "HTML", text: `🤝 <b>Taklif qabul qilindi</b> (ilova): ${who(u)} — ${esc(pp?.model ?? b.sku)} — <b>${s.deals[b.sku]}$</b>. Narx 2 soat saqlanadi.` });
@@ -524,10 +525,10 @@ Deno.serve(async (req) => {
         const loc = JSON.parse(s.shop_location || "null");
         return json({
           me: { user: { id: user.id, first_name: user.first_name, last_name: user.last_name ?? "", phone: cu.data?.phone ?? null }, info_post: INFO_POST, role: r, rate: Number(s.usd_rate) || 12000, live: s.shop_live === "1", deposit: Number(s.deposit_uzs) || 300000, discount, pickup: { address: s.address_text, phone: PHONE, lat: loc?.latitude, lng: loc?.longitude } },
-          items: await Promise.all((prods.data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: cu.data?.session?.deals ?? {},
+          items: await Promise.all((prods.data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: liveDeals(cu.data?.session),
         });
       }
-      case "catalog": { const [{ data }, { data: c }, held] = await Promise.all([db.from("products").select("*").eq("status", "available").not("sku", "is", null).order("sort"), db.from("customers").select("session").eq("user_id", user.id).maybeSingle(), heldBy()]); return json({ items: await Promise.all((data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: c?.session?.deals ?? {} }); }
+      case "catalog": { const [{ data }, { data: c }, held] = await Promise.all([db.from("products").select("*").eq("status", "available").not("sku", "is", null).order("sort"), db.from("customers").select("session").eq("user_id", user.id).maybeSingle(), heldBy()]); return json({ items: await Promise.all((data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: liveDeals(c?.session) }); }
       case "view": { const { data: p } = await db.from("products").select("id").eq("sku", body.sku).maybeSingle(); if (p) await log("view", user.id, p.id, { sku: body.sku }); return json({ ok: true }); }
       case "offer": return json(await offer(user, body));
       case "accept": return json(await accept(user, body));

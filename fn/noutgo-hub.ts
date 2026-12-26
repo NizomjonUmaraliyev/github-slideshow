@@ -8,6 +8,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { ctx, route, adminGroup, forget as forgetGroup, TOPICS, ADMIN as OWNER_ID } from "./_admin_route.ts";
 import { parseAsk, searchRows, report, HELP as PROFIT_HELP, type Sheet } from "./_profit.ts";
 import { latePayable, claimLate, LATE_PAY_HOURS } from "./_late_pay.ts";
+import { setDeal, liveDeals } from "./_deal.ts";
 
 const BOT = Deno.env.get("TELEGRAM_BOT_TOKEN") ?? "";
 const GEMINI = Deno.env.get("GEMINI_API_KEY") ?? "";
@@ -435,7 +436,7 @@ async function showCatalog(chat: number, list?: P[], title = "💻 Hozir sotuvda
   return rich(chat, html, fb, { inline_keyboard: kb });
 }
 async function cardCaption(p: P, uid: number, note = "") {
-  const r = await num("usd_rate", 12000), s = await session(uid), deal = s.deals?.[p.sku];
+  const r = await num("usd_rate", 12000), s = await session(uid), deal = liveDeals(s)[p.sku];
   const lines = [
     `<b>${esc(p.model)}</b>`, "",
     p.cpu ? `⚙️ ${esc(p.cpu)}` : null,
@@ -498,11 +499,11 @@ async function askOffer(chat: number, uid: number, sku: string) {
 async function bid(chat: number, from: any, sku: string, v: number) {
   const p = await bySku(sku); if (!p?.price_usd) return; if (gone(p)) return soldNote(chat, p);
   const uid = from.id, s = await session(uid);
-  s.step = null; s.rounds = s.rounds ?? {}; s.rounds[sku] = (s.rounds[sku] ?? 0) + 1; s.deals = s.deals ?? {};
+  s.step = null; s.rounds = s.rounds ?? {}; s.rounds[sku] = (s.rounds[sku] ?? 0) + 1;
   const { data: off } = await db.from("offers").insert({ product_id: p.id, user_id: uid, amount_usd: v, round: s.rounds[sku] }).select("id").single();
   await log("bot", "offer", uid, p.id, { v });
   const order = { inline_keyboard: [[{ text: "🛒 Buyurtma berish", callback_data: `ord:${sku}`, style: "success" }]] };
-  if (v >= p.price_usd) { s.deals[sku] = p.price_usd; await setSession(uid, s); await db.from("offers").update({ decision: "accepted", decided_by: "bot", final_usd: p.price_usd }).eq("id", off!.id); return send(chat, `🤝 Kelishdik — ${p.price_usd}$!`, { reply_markup: order }); }
+  if (v >= p.price_usd) { setDeal(s, sku, p.price_usd); await setSession(uid, s); await db.from("offers").update({ decision: "accepted", decided_by: "bot", final_usd: p.price_usd }).eq("id", off!.id); return send(chat, `🤝 Kelishdik — ${p.price_usd}$!`, { reply_markup: order }); }
   if (p.floor_usd && v >= p.floor_usd) {
     if (s.rounds[sku] === 1) {
       const c = Math.min(p.price_usd, Math.ceil(((v + p.price_usd) / 2) / 5) * 5);
@@ -510,7 +511,7 @@ async function bid(chat: number, from: any, sku: string, v: number) {
       await setSession(uid, s); await db.from("offers").update({ decision: "countered", decided_by: "bot", final_usd: c }).eq("id", off!.id);
       return send(chat, `Taklifingiz uchun rahmat! ${v}$ ga bera olmaymiz, lekin siz uchun <b>${c}$</b> qilib berishimiz mumkin.`, { reply_markup: { inline_keyboard: [[{ text: `✅ ${c}$ ga roziman`, callback_data: `acc:${sku}:${c}`, style: "success" }], [{ text: "💬 Boshqa narx", callback_data: `off:${sku}` }, { text: "💻 Arzonroq", callback_data: `bud:0:${p.price_usd}` }]] } });
     }
-    s.deals[sku] = v; await setSession(uid, s); await db.from("offers").update({ decision: "accepted", decided_by: "bot", final_usd: v }).eq("id", off!.id);
+    setDeal(s, sku, v); await setSession(uid, s); await db.from("offers").update({ decision: "accepted", decided_by: "bot", final_usd: v }).eq("id", off!.id);
     return send(chat, `🤝 Mayli, ${v}$ — kelishdik! Narx 2 soat saqlanadi.`, { reply_markup: order });
   }
   await setSession(uid, s);
@@ -527,7 +528,7 @@ async function startOrder(chat: number, from: any, sku: string) {
   if (!list) return send(chat, "Bu mahsulotni @noutgo orqali buyurtma qiling 🙏");
   if (await activeOrder(p.id)) return send(chat, p.category === "laptop" ? "Bu noutbuk hozir boshqa mijoz uchun band qilingan. Boshqa modellarni ko'rasizmi?" : "Bu mahsulotga hozir boshqa buyurtma bor — birozdan keyin urinib ko'ring yoki @noutgo ga yozing.", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
   const s = await session(from.id);
-  s.cart = { sku, price: Math.min(s.deals?.[sku] ?? list, list) }; s.step = null; await setSession(from.id, s);
+  s.cart = { sku, price: Math.min(liveDeals(s)[sku] ?? list, list) }; s.step = null; await setSession(from.id, s);
   return send(chat, `🛒 <b>${esc(short(p))}</b> — ${priceTxt(p)}\nQanday olasiz?`, { reply_markup: { inline_keyboard: [[{ text: "🏠 O'zim olib ketaman (Yunusobod)", callback_data: "dl:p" }], [{ text: "🚚 BTS orqali yetkazish", callback_data: "dl:b" }], [{ text: "⬅️ Kartaga qaytish", callback_data: `card:${sku}:0` }]] } });
 }
 async function pickupInfo(chat: number) {
@@ -1042,7 +1043,7 @@ async function onCallback(q: any) {
     case "acc": {
       const s = await session(from.id);
       if (!s.counters || s.counters[a] !== Number(b)) return send(chat, "Bu taklif eskirgan. Narxni qaytadan taklif qiling 🙏", { reply_markup: { inline_keyboard: [[{ text: "💬 Narx taklif qilish", callback_data: `off:${a}` }]] } });
-      s.deals = s.deals ?? {}; s.deals[a] = Number(b); delete s.counters[a]; await setSession(from.id, s);
+      setDeal(s, a, Number(b)); delete s.counters[a]; await setSession(from.id, s);
       { const pp = await bySku(a); await send(ADMIN, `🤝 <b>Taklif qabul qilindi</b>: ${who(from)} — ${esc(pp?.model ?? a)} — <b>${b}$</b>. Narx 2 soat saqlanadi.`); }
       return send(chat, `🤝 Kelishdik — ${b}$! Narx 2 soat saqlanadi.`, { reply_markup: { inline_keyboard: [[{ text: "🛒 Buyurtma berish", callback_data: `ord:${a}`, style: "success" }]] } }); }
     case "ord": return startOrder(chat, from, a);
@@ -1134,7 +1135,7 @@ Narxni yozing (masalan <code>${m1}</code>) yoki tugmani bosing:`, { reply_markup
     { const st = await session(from.id); if (st.step?.t === "counter") { st.step = null; await setSession(from.id, st); } }
     if (k === "ano") { await db.from("offers").update({ decision: "declined", decided_by: "admin" }).eq("id", off.id); await send(chat, "Rad javobi yuborildi."); return send(off.user_id, "Afsuski, bu narxda bera olmaymiz 🙏 Arzonroq variantlarni ko'rasizmi?", { reply_markup: { inline_keyboard: [[{ text: "💻 Arzonroq variantlar", callback_data: "bud:0:300" }]] } }); }
     const v = Number(b); await db.from("offers").update({ decision: "accepted", decided_by: "admin", final_usd: v }).eq("id", off.id);
-    const s = await session(off.user_id); s.deals = s.deals ?? {}; s.deals[off.products.sku] = v; await setSession(off.user_id, s);
+    const s = await session(off.user_id); setDeal(s, off.products.sku, v); await setSession(off.user_id, s);
     await send(chat, `Javob yuborildi: ${v}$`);
     return send(off.user_id, `✅ Admin javobi: <b>${esc(off.products.model)}</b> siz uchun <b>${v}$</b>.`, { reply_markup: { inline_keyboard: [[{ text: "🛒 Buyurtma berish", callback_data: `ord:${off.products.sku}`, style: "success" }]] } });
   }
