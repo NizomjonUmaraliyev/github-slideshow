@@ -434,7 +434,7 @@ async function showCatalog(chat: number, list?: P[], title = "💻 Hozir sotuvda
   kb.push(...(await appRow()));
   return rich(chat, html, fb, { inline_keyboard: kb });
 }
-async function cardCaption(p: P, uid: number) {
+async function cardCaption(p: P, uid: number, note = "") {
   const r = await num("usd_rate", 12000), s = await session(uid), deal = s.deals?.[p.sku];
   const lines = [
     `<b>${esc(p.model)}</b>`, "",
@@ -450,13 +450,16 @@ async function cardCaption(p: P, uid: number) {
     "",
     p.price_usd ? `💰 <b>${p.price_usd}$</b> ≈ ${som(p.price_usd * r)} so'm${deal ? `\n🤝 Siz uchun: <b>${deal}$</b>` : ""}` : somOnly(p) ? `💰 <b>${som(Number((p as any).price_uzs))} so'm</b>` : `💰 <b>${esc(p.price)}</b>`,
   ].filter((x) => x !== null);
-  return lines.join("\n").slice(0, 1000);
+  return note ? lines.join("\n").slice(0, 1000 - note.length - 2) + "\n\n" + note : lines.join("\n").slice(0, 1000);
 }
-async function cardKb(p: P, i: number) {
+// A laptop whose order waits for payment / a receipt check stays "available" but can't be ordered: the card says
+// "Band" (the same tag as noutgo.uz and the Mini App) and the holder gets a link to their orders instead.
+const heldNote = (mine: boolean) => mine ? "🔒 <b>Siz uchun band</b> — buyurtmangiz to'lov yoki chek tekshiruvini kutmoqda." : "🔒 <b>Hozir band</b>: boshqa mijoz buyurtma bergan, to'lovi kutilmoqda. To'lov bo'lmasa, yana sotuvga chiqadi.";
+async function cardKb(p: P, i: number, held?: { mine: boolean } | null) {
   const n = (p.photo_ids ?? []).length;
   const kb: any[] = [];
   if (n > 1) kb.push([{ text: "◀", callback_data: `card:${p.sku}:${(i - 1 + n) % n}:e` }, { text: `📷 ${i + 1}/${n}`, callback_data: `alb:${p.sku}` }, { text: "▶", callback_data: `card:${p.sku}:${(i + 1) % n}:e` }]);
-  kb.push([{ text: "🛒 Buyurtma berish", callback_data: `ord:${p.sku}`, style: "success" }]);
+  kb.push([held?.mine ? { text: "📦 Buyurtmamni ko'rish", callback_data: "myo" } : held ? { text: "🔒 Band — to'lov kutilmoqda", callback_data: `ord:${p.sku}` } : { text: "🛒 Buyurtma berish", callback_data: `ord:${p.sku}`, style: "success" }]);
   kb.push([{ text: "💬 Narx taklif qilish", callback_data: `off:${p.sku}` }, { text: "📋 Xususiyatlar", callback_data: `spec:${p.sku}` }]);
   if (p.category === "laptop") kb.push([{ text: "⚖️ Solishtirish", callback_data: `cmp:${p.sku}` }, p.video_id ? { text: "🎥 Video", callback_data: `vid:${p.sku}` } : { text: "📤 Ulashish", url: `https://t.me/share/url?url=${encodeURIComponent("https://t.me/noutgo_robot?start=" + p.sku)}&text=${encodeURIComponent(short(p) + " — noutgo")}` }]);
   kb.push(...(await appRow("🛍 Ilovada ko'rish", `#p=${p.sku}`)));
@@ -468,7 +471,8 @@ async function showCard(chat: number, uid: number, sku: string, i = 0, editMsg?:
   if (!p) return send(chat, "Bu mahsulot topilmadi.");
   if (gone(p)) return soldNote(chat, p);
   if (p.status !== "available") return send(chat, p.status === "sold" ? "Bu mahsulot sotilgan 🙏 Boshqa modellarni ko'ring." : "Bu noutbuk hali sotuvga chiqmagan — tez orada kanalda e'lon qilamiz. Hozircha sotuvdagilarni ko'ring 👇", { reply_markup: { inline_keyboard: [[{ text: "💻 Katalog", callback_data: "cat" }]] } });
-  const caption = await cardCaption(p, uid), kb = await cardKb(p, i);
+  const h = await activeOrder(p.id), held = h ? { mine: h.user_id === uid } : null;
+  const caption = await cardCaption(p, uid, held ? heldNote(held.mine) : ""), kb = await cardKb(p, i, held);
   const photo = (p.photo_ids ?? [])[i];
   if (editMsg && photo) return tg("editMessageMedia", { chat_id: chat, message_id: editMsg, media: { type: "photo", media: photo, caption, parse_mode: "HTML" }, reply_markup: kb });
   await log("bot", "view", uid, p.id, { sku });
@@ -1023,6 +1027,7 @@ async function onCallback(q: any) {
       return;
     }
     case "cat": return showCatalog(chat);
+    case "myo": return myOrders(chat, from.id);
     case "budget": return budget(chat);
     case "bud": { const lo = Number(a), hi = Number(b); const list = (await products("laptop")).filter((p) => p.price_usd && p.price_usd >= lo && p.price_usd < hi); return showCatalog(chat, list, hi > 9000 ? (lo ? `💰 ${lo}$ dan yuqori` : "💻 Barcha noutbuklar") : `💰 ${lo}–${hi}$`); }
     case "notify": await log("bot", "notify_request", from.id); return send(chat, "✅ Yaxshi! Mos noutbuk kelishi bilan sizga yozamiz.");

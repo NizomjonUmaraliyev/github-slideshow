@@ -50,7 +50,9 @@ button{font:inherit;color:inherit;cursor:pointer}button:active{transform:scale(.
 .tags{position:absolute;z-index:1;top:8px;left:8px;display:flex;flex-direction:column;align-items:flex-start;gap:5px}.tags .tag{position:static}
 .sale{display:inline-block;background:#E5484D;color:#fff;font-weight:800;font-size:11.5px;padding:3px 8px;border-radius:8px;transform:rotate(-4deg);box-shadow:0 3px 10px rgba(229,72,77,.35);letter-spacing:-.01em}
 .pr s,.price s{color:var(--muted);font-weight:600;font-size:.68em;margin-left:5px;text-decoration-color:#E5484D;text-decoration-thickness:2px}
-.tag{position:absolute;z-index:1;top:8px;left:8px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--bg) 92%,transparent);color:var(--fg);backdrop-filter:blur(6px)}.tag.w{color:var(--warn)}.tag.r{left:auto;right:8px}
+.tag{position:absolute;z-index:1;top:8px;left:8px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;background:color-mix(in srgb,var(--bg) 92%,transparent);color:var(--fg);backdrop-filter:blur(6px)}.tag.w{color:var(--warn)}.tag.r{left:auto;right:8px}.tag.hb{display:inline-flex;align-items:center;gap:5px;color:var(--warn)}.tag.hb i,.heldn i{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none;animation:hp 1.6s ease-in-out infinite}
+.heldn{display:flex;align-items:flex-start;gap:8px;margin-top:8px;padding:9px 12px;border-radius:12px;font-size:13px;line-height:1.4;background:color-mix(in srgb,var(--warn) 10%,transparent);color:var(--fg)}.heldn i{margin-top:6px;color:var(--warn)}.heldn b{color:var(--warn)}
+@media (prefers-reduced-motion:reduce){.tag.hb i,.heldn i{animation:none}}
 .nm{font-weight:600;font-size:14px;line-height:1.3;letter-spacing:-.01em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.sp{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pr{margin-top:auto;padding-top:2px;font-weight:700;font-size:17px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--fg)}.pr small{display:block;margin-top:2px;font-size:11.5px;font-weight:500;letter-spacing:0;color:var(--muted)}.pr.t{font-size:13px;font-weight:600}
 .pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--btn) 12%,transparent);color:var(--btn);font-weight:600;width:max-content}
@@ -344,13 +346,13 @@ function home(){
   const match = p => f==="all" || (f==="laptop"&&isL(p)) || (f==="acc"&&!isL(p)) || (f==="ram16"&&isL(p)&&p.ram>=16) || (f==="sale"&&cut(p)>0) || (budget&&isL(p)&&p.price>=budget[0]&&p.price<budget[1]);
   const found = p => !q || (p.model+" "+(p.cpu||"")+" "+(p.ram||"")+"gb "+(p.ssd||"")+" "+(p.color||"")).toLowerCase().includes(q);
   const cmp = {price:(x,y)=>(x.price??9e9)-(y.price??9e9), price_d:(x,y)=>(y.price??-1)-(x.price??-1), new:(x,y)=>msgId(y)-msgId(x)}[S.sort];
-  const list = S.items.filter(match).filter(found).sort(cmp);
+  const list = S.items.filter(match).filter(found).sort((x,y)=>(!!x.held-!!y.held)||cmp(x,y)); // held ("Band") laptops after the free ones
   const L = list.filter(isL), A = list.filter(p=>!isL(p));
   const nL = S.items.filter(isL).length, nA = S.items.length-nL;
   const F=[["all","Hammasi",S.items.length],["laptop","Noutbuklar",nL],["acc","Aksessuarlar",nA],["lt250","250$ gacha"],["250350","250–350$"],["gt350","350$+"],["ram16","16GB+ RAM"]];
   const name = esc(tg?.initDataUnsafe?.user?.first_name || "");
   const card = (p,i) => `<button class="card" data-open="${p.sku}"><span class="cw">${p.photos[0]?`<img class="ph" ${i<2?'fetchpriority="high"':'loading="lazy"'} decoding="async" width="400" height="300" src="${(p.thumbs||p.photos)[0]}" alt="">`:`<span class="ph ph0">${isL(p)?IC.laptop:IC.plug}</span>`}
-    <span class="tags">${p.defects?`<span class="tag w">⚠️ kamchilik</span>`:p.battery?`<span class="tag">🔋 ${p.battery}%</span>`:""}</span></span>
+    <span class="tags">${p.held?`<span class="tag hb"><i></i>${p.held==="mine"?"Siz uchun band":"Band"}</span>`:""}${p.defects?`<span class="tag w">⚠️ kamchilik</span>`:p.battery?`<span class="tag">🔋 ${p.battery}%</span>`:""}</span></span>
     <span class="cbd"><span class="nm">${esc(title(p))}</span>${sub(p)?`<span class="sp">${esc(sub(p))}</span>`:""}
     <span class="pr ${p.price||p.som?"":"t"}">${p.price||p.som?`${money(p)}${somHint(p)?`<small>${somHint(p)}</small>`:""}`:esc(p.price_text||"Narxini so'rang")}</span></span></button>`;
   const sec = (title, arr, off=0) => arr.length ? `<div class="sh"><h2>${title}</h2><span>${arr.length} ta</span></div><div class="grid">${arr.map((p,i)=>card(p,i+off)).join("")}</div>` : "";
@@ -376,6 +378,7 @@ function product(){
 }
 product.body = (p, deal, m) => `  <div class="sect"><h2>${esc(title(p))}</h2><p style="margin:0 0 6px;color:var(--muted);font-size:13.5px">${esc(sub(p))}${cname(p)?" · "+dot(p)+" "+esc(cname(p)):""}</p>${p.price?(p.som&&!deal?`<div class="price">${so(p.som)} so'm</div>`:`<div class="price">${priceOf(p)}$ <small>${somHint(p)}</small></div>`):`<div class="price">${esc(p.price_text)}</div>`}
    ${deal?`<div class="pill" style="margin-top:6px">🤝 Siz uchun kelishilgan narx (ro'yxatda ${p.price}$)</div>`:""}
+   ${p.held?`<div class="heldn" role="status"><i></i><span>${p.held==="mine"?`<b>Siz uchun band.</b> Buyurtmangiz toʻlov yoki chek tekshiruvini kutmoqda — holatini «Buyurtmalar»da koʻring.`:`<b>Hozir band.</b> Boshqa mijoz buyurtma bergan va toʻlovi kutilmoqda. Toʻlov boʻlmasa, noutbuk yana sotuvga chiqadi.`}</span></div>`:""}
    ${p.price?`<div class="row2" style="margin-top:10px">${p.category==="laptop"?`<button class="ghost" data-cmpwith="${p.sku}">⚖️ Solishtirish</button>`:""}<button class="ghost" data-share title="Ulashish">📤</button>${tg?.shareToStory&&tg.isVersionAtLeast?.("7.8")&&p.photos?.[0]?`<button class="ghost" data-story title="Storiga">📲</button>`:""}</div>`:""}${m?`<div class="msg">${m}</div>`:""}</div>
   ${p.category==="laptop"?`<div class="sect"><div class="tiles">${[["Protsessor",p.cpu],["RAM",p.ram?p.ram+" GB":null],["SSD",p.ssd],["Ekran",p.screen]].filter(x=>x[1]).map(([k,v])=>`<div class="tile"><span>${k}</span><b>${esc(String(v).replace(/\s*\(.*?\)/,""))}</b></div>`).join("")}</div></div>`:""}
   <div class="sect"><h3>Holati</h3><dl class="kv">
@@ -627,7 +630,7 @@ function render(){ if(!render._ready){ render._ready=1; requestAnimationFrame(()
   T.innerHTML=tabs.map(([k,l])=>`<button data-tab="${k}" class="${S.tab===k?"on":""}" aria-label="${l}">${IC[k]}<span>${l}</span></button>`).join("");
   second(null);
   try{ ["checkout","pay"].includes(s) ? tg?.enableClosingConfirmation?.() : tg?.disableClosingConfirmation?.(); }catch(x){}
-  if (s==="product"){ const p=S.items.find(x=>x.sku===S.pid); if(p?.price){ main(`🛒 Buyurtma · ${money(p)}`, startCheckout); second(null); } else main("💬 Narxini so'rash", ()=>tg?.openTelegramLink?.(`https://t.me/noutgo?text=${encodeURIComponent(`Assalomu alaykum! ${accName(p.model)} kerak edi — narxi qancha?`)}`)); back(true, ()=>S.from==="compare"?go("compare"):openTab(S.tab)); }
+  if (s==="product"){ const p=S.items.find(x=>x.sku===S.pid); if(p?.held==="mine") main("📦 Buyurtmamni koʻrish", ()=>openTab("orders")); else if(p?.held) main("💬 Adminga yozish", ()=>tg?.openTelegramLink?.(`https://t.me/noutgo?text=${encodeURIComponent(`Assalomu alaykum! ${accName(p.model)} band ekan — boʻshasa, menga yozib qoʻyasizmi?`)}`)); else if(p?.price){ main(`🛒 Buyurtma · ${money(p)}`, startCheckout); second(null); } else main("💬 Narxini so'rash", ()=>tg?.openTelegramLink?.(`https://t.me/noutgo?text=${encodeURIComponent(`Assalomu alaykum! ${accName(p.model)} kerak edi — narxi qancha?`)}`)); back(true, ()=>S.from==="compare"?go("compare"):openTab(S.tab)); }
   else if (s==="checkout"){ const c=calc(); main(S.form.delivery==="pickup"&&S.form.pay==="later" ? "🔒 3 soatga band qilish" : `💳 Buyurtma · hozir ${so(c.now)} so'm`, placeOrder, !ready()); back(true, ()=>go("product")); }
   else if (s==="pay"){ main(S.order.sent?"📦 Buyurtmalarim":(S.receipt?"✅ Chekni yuborish":"📎 Avval chekni tanlang"), S.order.sent?()=>openTab("orders"):sendReceipt, !S.order.sent&&!S.receipt); back(true, ()=>openTab("orders")); if(S.order.mode!=="balance") startTimer(); }
   else if (s==="compare"){ main(null); back(true, ()=>openTab(S.tab)); }

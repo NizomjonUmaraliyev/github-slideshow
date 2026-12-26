@@ -78,6 +78,13 @@ const imgUrl = async (f: string) => `${SUPA}/functions/v1/shop-api?a=img&f=${enc
 // Accessories may be priced in so'm (price_uzs, fixed); everything else in USD. usdOf gives one number for both.
 let RATE = 12000;
 const usdOf = (p: any, rate = RATE) => Number(p.price_usd) > 0 ? Number(p.price_usd) : Number(p.price_uzs) > 0 ? Math.round(Number(p.price_uzs) / rate * 100) / 100 : null;
+// Laptops still "available" whose order waits for payment or a receipt check (createOrder refuses them): product id →
+// the holder's user id, so the Mini App can show a "Band" tag (and "your order" to the holder) instead of a free laptop.
+async function heldBy(): Promise<Map<number, number>> {
+  const { data } = await db.from("orders").select("product_id,user_id").in("state", ["await_pay", "checking", "rejected"]);
+  return new Map((data ?? []).map((o: any) => [o.product_id, o.user_id]));
+}
+const withHeld = (v: any, p: any, held: Map<number, number>, uid: number) => held.has(p.id) ? { ...v, held: held.get(p.id) === uid ? "mine" : true } : v;
 async function view(p: any) {
   // Mirrored CDN copies once every photo is copied (media-mirror stores "" for pending ones); signed Telegram proxy until then.
   const ids: string[] = p.photo_ids ?? [], urls: string[] = p.photo_urls ?? [], th: string[] = p.photo_thumbs ?? [];
@@ -503,12 +510,13 @@ Deno.serve(async (req) => {
       }
       case "phone": { const cu = (await db.from("customers").select("phone").eq("user_id", user.id).maybeSingle()).data; return json({ phone: cu?.phone ?? null }); }
       case "boot": {
-        const [_, s, cu, prods, ref] = await Promise.all([
+        const [_, s, cu, prods, ref, held] = await Promise.all([
           touch(user),
           settings(["usd_rate", "shop_live", "deposit_uzs", "shop_location", "address_text", "ref_friend_uzs"]),
           db.from("customers").select("phone,session").eq("user_id", user.id).maybeSingle(),
           db.from("products").select("*").eq("status", "available").not("sku", "is", null).order("sort"),
           db.from("referrals").select("id").eq("friend_id", user.id).eq("state", "joined").maybeSingle(),
+          heldBy(),
         ]);
         log("open", user.id, null, { start: body.start ?? null });
         let discount = 0;
@@ -516,10 +524,10 @@ Deno.serve(async (req) => {
         const loc = JSON.parse(s.shop_location || "null");
         return json({
           me: { user: { id: user.id, first_name: user.first_name, last_name: user.last_name ?? "", phone: cu.data?.phone ?? null }, info_post: INFO_POST, role: r, rate: Number(s.usd_rate) || 12000, live: s.shop_live === "1", deposit: Number(s.deposit_uzs) || 300000, discount, pickup: { address: s.address_text, phone: PHONE, lat: loc?.latitude, lng: loc?.longitude } },
-          items: await Promise.all((prods.data ?? []).map(view)), deals: cu.data?.session?.deals ?? {},
+          items: await Promise.all((prods.data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: cu.data?.session?.deals ?? {},
         });
       }
-      case "catalog": { const { data } = await db.from("products").select("*").eq("status", "available").not("sku", "is", null).order("sort"); const { data: c } = await db.from("customers").select("session").eq("user_id", user.id).maybeSingle(); return json({ items: await Promise.all((data ?? []).map(view)), deals: c?.session?.deals ?? {} }); }
+      case "catalog": { const [{ data }, { data: c }, held] = await Promise.all([db.from("products").select("*").eq("status", "available").not("sku", "is", null).order("sort"), db.from("customers").select("session").eq("user_id", user.id).maybeSingle(), heldBy()]); return json({ items: await Promise.all((data ?? []).map(async (p: any) => withHeld(await view(p), p, held, user.id))), deals: c?.session?.deals ?? {} }); }
       case "view": { const { data: p } = await db.from("products").select("id").eq("sku", body.sku).maybeSingle(); if (p) await log("view", user.id, p.id, { sku: body.sku }); return json({ ok: true }); }
       case "offer": return json(await offer(user, body));
       case "accept": return json(await accept(user, body));
