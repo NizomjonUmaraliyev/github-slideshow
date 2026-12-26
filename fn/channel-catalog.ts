@@ -55,6 +55,22 @@ Deno.serve(async (req) => {
   if (!tok || b.t !== tok) return new Response("forbidden", { status: 403 });
   const cur = Number(await setting("catalog_msg_id")) || 0;
   const markup = await kb();
+  // Rich post (tg-slideshow / tg-collage / details…). to:"group" = preview in the owner-only control group (📦 topic),
+  // to:"channel" = the real channel post (owner-approved content only). Logged when it goes to the channel.
+  if (b.mode === "rich") {
+    const html = String(b.html ?? "").trim();
+    if (!html) return Response.json({ error: "html" }, { status: 400 });
+    let chat: number = CH, thread: number | undefined;
+    if (b.to === "group") {
+      const { data } = await db.from("bot_settings").select("value").eq("key", "admin_group").maybeSingle();
+      const g = data?.value ? JSON.parse(data.value) : null;
+      if (!g?.id) return Response.json({ error: "no group" }, { status: 400 });
+      chat = g.id; thread = g.topics?.stock;
+    } else if (b.to !== "channel") return Response.json({ error: "to" }, { status: 400 });
+    const r = await tg("sendRichMessage", { chat_id: chat, ...(thread ? { message_thread_id: thread } : {}), rich_message: { html }, ...(b.reply_markup ? { reply_markup: b.reply_markup } : {}) });
+    if (chat === CH) await db.from("channel_edit_log").insert({ message_id: r.ok ? r.result.message_id : 0, kind: "post", old_text: null, new_text: html.slice(0, 4000), ok: !!r.ok, err: r.ok ? null : r.description });
+    return Response.json({ ok: !!r.ok, id: r.result?.message_id, err: r.ok ? undefined : r.description });
+  }
   // Plain channel post (owner-approved text only), logged; no pin. dry → returns what would be sent.
   if (b.mode === "post") {
     const text = String(b.text ?? "").trim();
